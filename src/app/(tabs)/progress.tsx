@@ -25,7 +25,10 @@ export default function ProgressScreen() {
   const { unit, toDisplay, fromDisplay, format } = useUnit();
   const [entry, setEntry] = useState(0);
 
-  const weekly = weeklyProgress(sessions, profile.weeklyGoal);
+  const today = new Date().toDateString();
+  // `today` isn't read inside, it only makes a new day (and so a new week) recompute.
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const weekly = useMemo(() => weeklyProgress(sessions, profile.weeklyGoal), [sessions, profile.weeklyGoal, today]);
   const summaries = useMemo(() => exerciseSummaries(sessions), [sessions]);
 
   const entryKg = fromDisplay(entry);

@@ -1,3 +1,4 @@
+import { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { FadeInView } from '@/components/FadeInView';
@@ -20,12 +21,21 @@ export default function HomeScreen() {
   const { sessions, healthStatus, profile } = useAppData();
   const { unit, toDisplay } = useUnit();
   const showHealth = healthDataPossible(healthStatus);
-  const weekly = weeklyProgress(sessions, profile.weeklyGoal);
-
-  const weekStart = startOfWeek();
-  const thisWeek = sessions.filter((s) => s.finishedAt >= weekStart);
-  const weekSets = thisWeek.reduce((n, s) => n + s.sets, 0);
-  const weekVolume = thisWeek.reduce((n, s) => n + s.volume, 0);
+  // Recomputed when the history, the goal or the day changes, not on every render.
+  const today = new Date().toDateString();
+  const { weekly, weekSets, weekVolume } = useMemo(() => {
+    const weekStart = startOfWeek();
+    let sets = 0;
+    let volume = 0;
+    for (const s of sessions) {
+      if (s.finishedAt < weekStart) continue;
+      sets += s.sets;
+      volume += s.volume;
+    }
+    return { weekly: weeklyProgress(sessions, profile.weeklyGoal), weekSets: sets, weekVolume: volume };
+    // `today` isn't read inside, it only makes a new day (and so a new week) recompute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, profile.weeklyGoal, today]);
 
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -47,7 +57,7 @@ export default function HomeScreen() {
       <FadeInView delay={270} style={styles.card}>
         <Text style={styles.kicker} accessibilityRole="header">This week</Text>
         <View style={styles.stats}>
-          <Stat label="Workouts" value={`${thisWeek.length}/${weekly.goal}`} />
+          <Stat label="Workouts" value={`${weekly.done}/${weekly.goal}`} />
           <Stat label="Sets" value={String(weekSets)} />
           <Stat label="Volume" value={`${Math.round(toDisplay(weekVolume))} ${unit}`} />
         </View>

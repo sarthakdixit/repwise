@@ -1,4 +1,5 @@
 import { router } from 'expo-router';
+import { memo, useCallback } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
@@ -9,7 +10,16 @@ import { useRoutines } from '@/lib/routines-store';
 import { colors, radius, space } from '@/lib/theme';
 import { totalSets, type Routine } from '@/lib/types';
 
-function RoutineCard({ routine, index, onDelete }: { routine: Routine; index: number; onDelete: () => void }) {
+/** Memoized: a card only re-renders when its own routine changes, not when another is edited or deleted. */
+const RoutineCard = memo(function RoutineCard({
+  routine,
+  index,
+  onDelete,
+}: {
+  routine: Routine;
+  index: number;
+  onDelete: (routine: Routine) => void;
+}) {
   const sets = totalSets(routine);
   const edit = () => router.push({ pathname: '/routine/[id]', params: { id: routine.id } });
   return (
@@ -25,7 +35,7 @@ function RoutineCard({ routine, index, onDelete }: { routine: Routine; index: nu
         </Text>
       </Pressable>
       <View style={styles.cardActions}>
-        <Button label="Delete" variant="danger" onPress={onDelete} style={{ flex: 1 }} />
+        <Button label="Delete" variant="danger" onPress={() => onDelete(routine)} style={{ flex: 1 }} />
         <Button label="Edit" variant="secondary" onPress={edit} style={{ flex: 1 }} />
         <Button
           label="Start"
@@ -36,27 +46,41 @@ function RoutineCard({ routine, index, onDelete }: { routine: Routine; index: nu
       </View>
     </FadeInView>
   );
+});
+
+function Separator() {
+  return <View style={{ height: space.md }} />;
 }
+
+const keyOf = (r: Routine) => r.id;
 
 export default function RoutinesScreen() {
   const { routines, loaded, deleteRoutine } = useRoutines();
 
-  const confirmDelete = (routine: Routine) =>
-    confirmAction('Delete routine?', `"${routine.name}" will be removed permanently.`, 'Delete', () => {
-      animateNextLayout(); // the remaining cards slide up into the gap
-      deleteRoutine(routine.id);
-    });
+  const confirmDelete = useCallback(
+    (routine: Routine) =>
+      confirmAction('Delete routine?', `"${routine.name}" will be removed permanently.`, 'Delete', () => {
+        animateNextLayout(); // the remaining cards slide up into the gap
+        deleteRoutine(routine.id);
+      }),
+    [deleteRoutine],
+  );
+
+  const renderItem = useCallback(
+    ({ item, index }: { item: Routine; index: number }) => (
+      <RoutineCard routine={item} index={index} onDelete={confirmDelete} />
+    ),
+    [confirmDelete],
+  );
 
   return (
     <View style={styles.screen}>
       <FlatList
         data={routines}
-        keyExtractor={(r) => r.id}
-        renderItem={({ item, index }) => (
-          <RoutineCard routine={item} index={index} onDelete={() => confirmDelete(item)} />
-        )}
+        keyExtractor={keyOf}
+        renderItem={renderItem}
         contentContainerStyle={styles.list}
-        ItemSeparatorComponent={() => <View style={{ height: space.md }} />}
+        ItemSeparatorComponent={Separator}
         ListEmptyComponent={
           loaded ? (
             <FadeInView style={styles.empty} scaleFrom={0.95}>

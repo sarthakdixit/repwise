@@ -60,7 +60,8 @@
           "enableRemoteNotifications": false
         }
       ],
-      "expo-font"
+      "expo-font",
+      "expo-asset"
     ],
     "scheme": "repwise",
     "backgroundColor": "#0E0F12",

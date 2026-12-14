@@ -1,5 +1,5 @@
 import { Image } from 'expo-image';
-import { useEffect } from 'react';
+import { useEffect, useMemo } from 'react';
 import { Platform } from 'react-native';
 
 import { BUNDLED_PHOTOS } from '@/data/bundled-photos';
@@ -17,23 +17,25 @@ const MAX_PHOTOS = 120;
 export function useWarmPhotoCache() {
   const { routines, loaded } = useRoutines();
 
-  const urls: string[] = [];
-  const seen = new Set<string>();
-  for (const routine of routines) {
-    for (const workout of routine.workouts) {
-      const exercise = getExercise(workout.exerciseId);
-      if (!exercise || BUNDLED_PHOTOS[exercise.id]) continue;
-      for (let frame = 0; frame < exercise.images; frame++) {
-        const url = exerciseImageUrl(exercise, frame);
-        if (url && !seen.has(url)) {
-          seen.add(url);
-          urls.push(url);
+  // A string key, so the effect re-runs only when the set of photos changes, not on every routine edit.
+  const key = useMemo(() => {
+    const urls: string[] = [];
+    const seen = new Set<string>();
+    for (const routine of routines) {
+      for (const workout of routine.workouts) {
+        const exercise = getExercise(workout.exerciseId);
+        if (!exercise || BUNDLED_PHOTOS[exercise.id]) continue;
+        for (let frame = 0; frame < exercise.images; frame++) {
+          const url = exerciseImageUrl(exercise, frame);
+          if (url && !seen.has(url)) {
+            seen.add(url);
+            urls.push(url);
+          }
         }
       }
     }
-  }
-  // A string key, so the effect re-runs only when the set of photos changes, not on every routine edit.
-  const key = urls.slice(0, MAX_PHOTOS).join('|');
+    return urls.slice(0, MAX_PHOTOS).join('|');
+  }, [routines]);
 
   useEffect(() => {
     if (!loaded || !key || Platform.OS === 'web') return;
