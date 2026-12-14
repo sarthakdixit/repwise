@@ -15,6 +15,7 @@ import { useAppData, type Session } from '@/lib/app-data';
 import { confirmAction } from '@/lib/confirm';
 import { getExercise } from '@/lib/exercises';
 import { cancelNotification, scheduleRestEnd } from '@/lib/notifications';
+import { playRestEndAlert, prepareRestAlert } from '@/lib/rest-alert';
 import { useRoutines } from '@/lib/routines-store';
 import { findRecords, lastPerformance, volumeOf, workSets, type RecordHit } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
@@ -103,6 +104,7 @@ function Player({ routine }: { routine: Routine }) {
       deactivateKeepAwake('workout').catch(() => {});
     };
   }, []);
+  useEffect(() => prepareRestAlert(), []);
   const insets = useSafeAreaInsets();
   const { addSession, sessions } = useAppData();
   const { saveRoutine } = useRoutines();
@@ -118,7 +120,7 @@ function Player({ routine }: { routine: Routine }) {
   const [phase, setPhase] = useState<Phase>('work');
   const [restEndsAt, setRestEndsAt] = useState(0);
   const [restTotalMs, setRestTotalMs] = useState(0);
-  const [remainingMs, setRemainingMs] = useState(0);
+  const [remainingSec, setRemainingSec] = useState(0);
   const [startedAt] = useState(() => Date.now());
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   const [records, setRecords] = useState<RecordHit[]>([]);
@@ -128,7 +130,9 @@ function Player({ routine }: { routine: Routine }) {
   const workout = workouts[step.w];
   const total = steps.length;
   const inSuperset = routine.workouts.filter((_, i) => groupOf[i] === groupOf[step.w]).length > 1;
-  const last = useMemo(() => lastPerformance(sessions, workoutKey(workout)), [sessions, workout]);
+  // Keyed on the workout's key, not the workout itself, which is a new object on every typed digit.
+  const currentKey = workoutKey(workout);
+  const last = useMemo(() => lastPerformance(sessions, currentKey), [sessions, currentKey]);
 
   const logged = (): LoggedWorkout[] =>
     workouts.map((w) => ({
@@ -151,11 +155,11 @@ function Player({ routine }: { routine: Routine }) {
 
   const endRest = useCallback(
     (haptic: boolean) => {
-      if (haptic) buzz();
+      if (haptic) playRestEndAlert();
       setStepIndex((i) => i + 1);
       setPhase('work');
     },
-    [buzz],
+    [],
   );
 
   // Rest countdown, driven by an end timestamp so it stays correct if the app is backgrounded.
@@ -164,10 +168,10 @@ function Player({ routine }: { routine: Routine }) {
     const tick = () => {
       const left = restEndsAt - Date.now();
       if (left <= 0) {
-        setRemainingMs(0);
+        setRemainingSec(0);
         endRest(true);
       } else {
-        setRemainingMs(left);
+        setRemainingSec(Math.ceil(left / 1000));
       }
     };
     tick();
@@ -237,7 +241,7 @@ function Player({ routine }: { routine: Routine }) {
       return;
     }
     setRestTotalMs(restMs);
-    setRemainingMs(restMs);
+    setRemainingSec(Math.ceil(restMs / 1000));
     setRestEndsAt(Date.now() + restMs);
     setPhase('rest');
   };
@@ -374,13 +378,13 @@ function Player({ routine }: { routine: Routine }) {
             <Text
               style={styles.clock}
               accessibilityRole="timer"
-              accessibilityLabel={`Rest, ${Math.ceil(remainingMs / 1000)} seconds left`}
+              accessibilityLabel={`Rest, ${remainingSec} seconds left`}
               maxFontSizeMultiplier={1.2}
             >
-              {formatClock(Math.ceil(remainingMs / 1000))}
+              {formatClock(remainingSec)}
             </Text>
             <View style={{ width: '80%' }}>
-              <ProgressBar progress={restTotalMs > 0 ? 1 - remainingMs / restTotalMs : 1} duration={300} linear />
+              <ProgressBar progress={restTotalMs > 0 ? Math.min(1, Math.max(0, 1 - ((remainingSec - 1) * 1000) / restTotalMs)) : 1} duration={1000} linear />
             </View>
             <View style={styles.adjustRow}>
               <Button label="−15s" variant="secondary" onPress={() => adjustRest(-15)} style={{ flex: 1 }} />

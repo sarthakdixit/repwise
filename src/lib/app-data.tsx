@@ -4,6 +4,7 @@ import {
   useContext,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ReactNode,
 } from 'react';
@@ -12,6 +13,7 @@ import { AppState } from 'react-native';
 import { getAvailability, readToday, requestAccess, type HealthSnapshot } from './health';
 import { showHealthDisclosure } from './health-disclosure';
 import { usePersistentState } from './persist';
+import { SESSIONS_CODEC } from './session-codec';
 import { uid, type LoggedWorkout } from './types';
 
 /** heightCm and weightKg are 0 until the user enters them. */
@@ -114,7 +116,11 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [stepGoal, heightCm, weightKg, unit, weeklyGoal, reminderOn, reminderMinutes],
   );
 
-  const [sessions, setSessions, sessionsLoaded] = usePersistentState<Session[]>('gym_hop.sessions.v1', []);
+  const [sessions, setSessions, sessionsLoaded] = usePersistentState<Session[]>(
+    'gym_hop.sessions.v1',
+    [],
+    SESSIONS_CODEC,
+  );
   const [bodyWeights, setBodyWeights, bodyWeightsLoaded] = usePersistentState<BodyWeightEntry[]>(
     'gym_hop.bodyweight.v1',
     [],
@@ -122,6 +128,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   const [healthStatus, setHealthStatus] = useState<HealthStatus>('checking');
   const [healthToday, setHealthToday] = useState<HealthSnapshot | null>(null);
   const [healthSyncedAt, setHealthSyncedAt] = useState<number | null>(null);
+  const lastSnapshot = useRef<HealthSnapshot | null>(null);
 
   const updateProfile = useCallback(
     (patch: Partial<Profile>) => setProfile((p) => ({ ...p, ...patch })),
@@ -166,27 +173,41 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [sessions, bodyWeights, setProfile, setSessions, setBodyWeights],
   );
 
-  const refreshHealth = useCallback(async () => {
+  // `manual` is true when the user asked for the read. A routine background read that finds nothing new
+  // changes no state, so the whole app doesn't re-render once a minute for nothing.
+  const readHealth = useCallback(async (manual: boolean) => {
     try {
       const availability = await getAvailability();
       if (availability !== 'ready') {
+        lastSnapshot.current = null;
         setHealthToday(null);
         setHealthStatus(availability);
         return;
       }
       const snapshot = await readToday();
       if (!snapshot) {
+        lastSnapshot.current = null;
         setHealthToday(null);
         setHealthStatus('needs-permission');
         return;
       }
-      setHealthToday(snapshot);
-      setHealthSyncedAt(Date.now());
+      const last = lastSnapshot.current;
+      const changed =
+        !last ||
+        last.steps !== snapshot.steps ||
+        last.activeKcal !== snapshot.activeKcal ||
+        last.totalKcal !== snapshot.totalKcal;
+      lastSnapshot.current = snapshot;
+      if (changed) setHealthToday(snapshot);
+      if (manual || changed) setHealthSyncedAt(Date.now());
       setHealthStatus('connected');
     } catch {
       setHealthStatus('error');
     }
   }, []);
+
+  // Also used directly as a button handler, so it ignores any argument it is given.
+  const refreshHealth = useCallback(() => readHealth(true), [readHealth]);
 
   const connectHealth = useCallback(async () => {
     // Every request for access goes through here, so the explanation is always shown first.
@@ -196,24 +217,27 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     } catch {
       // The user may have dismissed the screen; refreshHealth reports the real state.
     }
-    await refreshHealth();
-  }, [refreshHealth]);
+    await readHealth(true);
+  }, [readHealth]);
 
   // Read on launch, whenever the app returns to the foreground, and every minute while open.
+  // Devices that can never have step data (web, iOS, no Health Connect in the build) aren't polled.
+  const polling = healthStatus === 'checking' || healthDataPossible(healthStatus);
   useEffect(() => {
-    // Syncing with an external system (Health Connect) on mount is what effects are for;
-    // the state is set after the async read, not synchronously.
-    // eslint-disable-next-line react-hooks/set-state-in-effect
-    refreshHealth();
+    if (!polling) return;
+    const poll = () => {
+      readHealth(false);
+    };
+    poll();
     const appState = AppState.addEventListener('change', (state) => {
-      if (state === 'active') refreshHealth();
+      if (state === 'active') poll();
     });
-    const timer = setInterval(refreshHealth, HEALTH_REFRESH_MS);
+    const timer = setInterval(poll, HEALTH_REFRESH_MS);
     return () => {
       appState.remove();
       clearInterval(timer);
     };
-  }, [refreshHealth]);
+  }, [readHealth, polling]);
 
   const loaded = profileLoaded && sessionsLoaded && bodyWeightsLoaded;
   const value = useMemo<AppDataValue>(

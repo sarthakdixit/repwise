@@ -5,6 +5,8 @@ import type { ScheduleItem } from './schedule-store';
 type Notif = typeof import('expo-notifications');
 
 const CHANNEL_ID = 'default';
+/** Android: "rest over" gets its own louder channel, with a vibration pattern (a channel's settings can't be changed once made). */
+const REST_CHANNEL_ID = 'rest';
 /** How far ahead workout reminders are scheduled; they are refreshed whenever the app opens. */
 const REMINDER_DAYS = 56;
 /** iOS keeps at most 64 pending notifications, so stay well under it. */
@@ -31,6 +33,12 @@ function load(): Promise<Notif | null> {
           await N.setNotificationChannelAsync(CHANNEL_ID, {
             name: 'Reminders',
             importance: N.AndroidImportance.DEFAULT,
+          });
+          await N.setNotificationChannelAsync(REST_CHANNEL_ID, {
+            name: 'Rest timer',
+            importance: N.AndroidImportance.HIGH,
+            sound: 'default',
+            vibrationPattern: [0, 250, 120, 250, 120, 500],
           });
         }
         return N;
@@ -63,8 +71,8 @@ export async function scheduleRestEnd(endsAt: number, body: string): Promise<str
   if (seconds < 1) return null;
   try {
     return await N.scheduleNotificationAsync({
-      content: { title: 'Rest over', body, data: { kind: 'rest' } },
-      trigger: { type: N.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds, channelId: CHANNEL_ID },
+      content: { title: 'Rest over', body, sound: true, data: { kind: 'rest' } },
+      trigger: { type: N.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds, channelId: REST_CHANNEL_ID },
     });
   } catch {
     return null;
@@ -89,38 +97,44 @@ type ReminderPlan = {
 };
 
 /**
- * Replaces all workout reminders with one per planned day over the next weeks, at the chosen time.
- * Only reminders are touched; a pending "rest over" notification is left alone.
+ * Makes the scheduled workout reminders match the plan: one per planned day over the next weeks, at the
+ * chosen time. Reminders that are already right are left alone, so a routine edit or returning to the app
+ * doesn't cancel and recreate dozens of notifications. A pending "rest over" notification is never touched.
  */
 export async function syncReminders({ enabled, minutes, itemsForDate }: ReminderPlan): Promise<void> {
   const N = await load();
   if (!N) return;
   try {
-    const pending = await N.getAllScheduledNotificationsAsync();
-    await Promise.all(
-      pending
-        .filter((n) => n.content.data?.kind === 'reminder')
-        .map((n) => N.cancelScheduledNotificationAsync(n.identifier)),
-    );
-    if (!enabled || !(await ensureNotificationPermission(false))) return;
+    const pending = (await N.getAllScheduledNotificationsAsync()).filter((n) => n.content.data?.kind === 'reminder');
 
-    const now = new Date();
-    let scheduled = 0;
-    for (let i = 0; i < REMINDER_DAYS && scheduled < MAX_REMINDERS; i++) {
-      const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
-      const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60);
-      if (at.getTime() <= now.getTime()) continue;
-      const items = itemsForDate(day);
-      if (items.length === 0) continue;
+    const wanted = new Map<number, string>();
+    if (enabled && (await ensureNotificationPermission(false))) {
+      const now = new Date();
+      for (let i = 0; i < REMINDER_DAYS && wanted.size < MAX_REMINDERS; i++) {
+        const day = new Date(now.getFullYear(), now.getMonth(), now.getDate() + i);
+        const at = new Date(day.getFullYear(), day.getMonth(), day.getDate(), Math.floor(minutes / 60), minutes % 60);
+        if (at.getTime() <= now.getTime()) continue;
+        const items = itemsForDate(day);
+        if (items.length === 0) continue;
+        wanted.set(at.getTime(), items.map((item) => item.routine.name).join(', '));
+      }
+    }
+
+    const kept = new Set<number>();
+    const stale: string[] = [];
+    for (const n of pending) {
+      const at = n.content.data?.at;
+      if (typeof at === 'number' && !kept.has(at) && wanted.get(at) === n.content.body) kept.add(at);
+      else stale.push(n.identifier);
+    }
+    await Promise.all(stale.map((id) => N.cancelScheduledNotificationAsync(id)));
+
+    for (const [at, body] of wanted) {
+      if (kept.has(at)) continue;
       await N.scheduleNotificationAsync({
-        content: {
-          title: 'Workout today',
-          body: items.map((item) => item.routine.name).join(', '),
-          data: { kind: 'reminder' },
-        },
-        trigger: { type: N.SchedulableTriggerInputTypes.DATE, date: at, channelId: CHANNEL_ID },
+        content: { title: 'Workout today', body, data: { kind: 'reminder', at } },
+        trigger: { type: N.SchedulableTriggerInputTypes.DATE, date: new Date(at), channelId: CHANNEL_ID },
       });
-      scheduled++;
     }
   } catch {
     // Reminders are a convenience; a scheduling failure shouldn't affect anything else.

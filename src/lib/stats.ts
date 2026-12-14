@@ -37,8 +37,24 @@ export function exerciseHistory(sessions: Session[], key: string): ExerciseEntry
 
 /** The most recent time this workout was done, or undefined. */
 export function lastPerformance(sessions: Session[], key: string): ExerciseEntry | undefined {
-  const history = exerciseHistory(sessions, key);
-  return history[history.length - 1];
+  // One pass, no sorting: the history can be thousands of sessions long.
+  let latest: Session | undefined;
+  let latestWorkout: LoggedWorkout | undefined;
+  for (const s of sessions) {
+    if (latest && s.finishedAt <= latest.finishedAt) continue;
+    const w = s.workouts?.find((x) => x.key === key);
+    if (!w) continue;
+    latest = s;
+    latestWorkout = w;
+  }
+  if (!latest || !latestWorkout) return undefined;
+  return {
+    sessionId: latest.id,
+    at: latest.finishedAt,
+    sets: latestWorkout.sets,
+    top: topWeight(latestWorkout.sets),
+    volume: volumeOf(latestWorkout.sets),
+  };
 }
 
 export type RecordHit = { key: string; name: string; weight: number; previous: number };
