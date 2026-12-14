@@ -1,6 +1,6 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router, Stack, useLocalSearchParams } from 'expo-router';
-import { useState } from 'react';
+import { memo, useCallback, useState } from 'react';
 import {
   KeyboardAvoidingView,
   Platform,
@@ -48,28 +48,35 @@ export default function RoutineEditorScreen() {
 
 function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
   const { saveRoutine, deleteRoutine } = useRoutines();
-  const { unit, toDisplay, fromDisplay } = useUnit();
   const insets = useSafeAreaInsets();
   const [draft, setDraft] = useState<Routine>(initial);
   const [error, setError] = useState<string | null>(null);
 
-  const patchWorkout = (workoutId: string, patch: Partial<Workout>) =>
-    setDraft((d) => ({
-      ...d,
-      workouts: d.workouts.map((w) => (w.id === workoutId ? { ...w, ...patch } : w)),
-    }));
+  // Stable callbacks (they only use state setters), so memoized workout cards skip re-rendering
+  // when a different workout is edited.
+  const patchWorkout = useCallback(
+    (workoutId: string, patch: Partial<Workout>) =>
+      setDraft((d) => ({
+        ...d,
+        workouts: d.workouts.map((w) => (w.id === workoutId ? { ...w, ...patch } : w)),
+      })),
+    [],
+  );
 
-  const patchSet = (workoutId: string, setId: string, patch: Partial<WorkoutSet>) =>
-    setDraft((d) => ({
-      ...d,
-      workouts: d.workouts.map((w) =>
-        w.id === workoutId
-          ? { ...w, sets: w.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)) }
-          : w,
-      ),
-    }));
+  const patchSet = useCallback(
+    (workoutId: string, setId: string, patch: Partial<WorkoutSet>) =>
+      setDraft((d) => ({
+        ...d,
+        workouts: d.workouts.map((w) =>
+          w.id === workoutId
+            ? { ...w, sets: w.sets.map((s) => (s.id === setId ? { ...s, ...patch } : s)) }
+            : w,
+        ),
+      })),
+    [],
+  );
 
-  const addSet = (workoutId: string) => {
+  const addSet = useCallback((workoutId: string) => {
     animateNextLayout();
     setDraft((d) => ({
       ...d,
@@ -77,9 +84,9 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
         w.id === workoutId ? { ...w, sets: [...w.sets, newSet(w.sets[w.sets.length - 1])] } : w,
       ),
     }));
-  };
+  }, []);
 
-  const removeSet = (workoutId: string, setId: string) => {
+  const removeSet = useCallback((workoutId: string, setId: string) => {
     animateNextLayout();
     setDraft((d) => ({
       ...d,
@@ -89,14 +96,14 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
           : w,
       ),
     }));
-  };
+  }, []);
 
   const addWorkout = () => {
     animateNextLayout();
     setDraft((d) => ({ ...d, workouts: [...d.workouts, newWorkout()] }));
   };
 
-  const moveWorkout = (index: number, dir: -1 | 1) => {
+  const moveWorkout = useCallback((index: number, dir: -1 | 1) => {
     animateNextLayout();
     setDraft((d) => {
       const target = index + dir;
@@ -105,12 +112,21 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
       [workouts[index], workouts[target]] = [workouts[target], workouts[index]];
       return { ...d, workouts };
     });
-  };
+  }, []);
 
-  const removeWorkout = (workoutId: string) => {
+  const removeWorkout = useCallback((workoutId: string) => {
     animateNextLayout();
     setDraft((d) => ({ ...d, workouts: d.workouts.filter((w) => w.id !== workoutId) }));
-  };
+  }, []);
+
+  const choosePicked = useCallback(
+    (workoutId: string) =>
+      pickWorkout((picked) => {
+        setError(null);
+        patchWorkout(workoutId, { name: picked.name, exerciseId: picked.exerciseId });
+      }),
+    [patchWorkout],
+  );
 
   const handleSave = () => {
     if (!draft.name.trim()) return setError('Give your routine a name.');
@@ -160,120 +176,19 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
         />
 
         {draft.workouts.map((w, index) => (
-          <FadeInView key={w.id} style={styles.card} distance={14} duration={350}>
-            <View style={styles.cardHeader}>
-              <Text style={styles.workoutIndex}>Workout {index + 1}</Text>
-              <View style={styles.iconRow}>
-                <IconButton label="Move up" glyph="↑" disabled={index === 0} onPress={() => moveWorkout(index, -1)} />
-                <IconButton
-                  label="Move down"
-                  glyph="↓"
-                  disabled={index === draft.workouts.length - 1}
-                  onPress={() => moveWorkout(index, 1)}
-                />
-                <IconButton label="Remove workout" glyph="✕" danger onPress={() => removeWorkout(w.id)} />
-              </View>
-            </View>
-
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel={w.name ? `Workout ${index + 1}: ${w.name}. Change` : `Choose workout ${index + 1}`}
-              onPress={() =>
-                pickWorkout((picked) => {
-                  setError(null);
-                  patchWorkout(w.id, { name: picked.name, exerciseId: picked.exerciseId });
-                })
-              }
-              style={({ pressed }) => [styles.workoutPicker, pressed && { opacity: 0.8 }]}
-            >
-              <ExerciseImage exercise={getExercise(w.exerciseId)} style={styles.pickerThumb} />
-              <Text style={[styles.pickerName, !w.name && styles.pickerPlaceholder]} numberOfLines={1}>
-                {w.name || 'Choose workout'}
-              </Text>
-              <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-            </Pressable>
-
-            <TextInput
-              value={w.note ?? ''}
-              onChangeText={(note) => patchWorkout(w.id, { note })}
-              placeholder="Note (grip, tempo, seat height…)"
-              placeholderTextColor={colors.muted}
-              style={styles.noteInput}
-              accessibilityLabel={`Note for workout ${index + 1}`}
-            />
-
-            {index < draft.workouts.length - 1 && (
-              <Pressable
-                accessibilityRole="switch"
-                accessibilityState={{ checked: !!w.supersetNext }}
-                accessibilityLabel={`Superset workout ${index + 1} with workout ${index + 2}`}
-                hitSlop={6}
-                onPress={() => patchWorkout(w.id, { supersetNext: !w.supersetNext })}
-                style={[styles.supersetChip, w.supersetNext && styles.supersetChipOn]}
-              >
-                <Text style={[styles.supersetText, w.supersetNext && styles.supersetTextOn]}>
-                  {w.supersetNext ? '⇅ Superset with next' : 'Superset with next'}
-                </Text>
-              </Pressable>
-            )}
-
-            <View style={styles.restRow}>
-              <Text style={styles.restLabel}>Rest (sec)</Text>
-              <NumberField
-                value={w.restSeconds}
-                max={3600}
-                onChange={(restSeconds) => patchWorkout(w.id, { restSeconds })}
-                accessibilityLabel={`Rest seconds for workout ${index + 1}`}
-              />
-            </View>
-
-            <View style={styles.setHeader}>
-              <Text style={[styles.colHead, { width: 36 }]}>Set</Text>
-              <Text style={[styles.colHead, { flex: 1 }]}>Reps</Text>
-              <Text style={[styles.colHead, { flex: 1 }]}>Weight ({unit})</Text>
-              <View style={{ width: 36 }} />
-            </View>
-
-            {w.sets.map((s, si) => (
-              <FadeInView key={s.id} style={styles.setRow} distance={8} duration={300}>
-                <Pressable
-                  accessibilityRole="switch"
-                  accessibilityState={{ checked: !!s.warmup }}
-                  accessibilityLabel={`Set ${si + 1} is a warm-up`}
-                  hitSlop={8}
-                  onPress={() => patchSet(w.id, s.id, { warmup: !s.warmup })}
-                  style={[styles.setBadge, s.warmup && styles.setBadgeWarm]}
-                >
-                  <Text style={[styles.setNumber, s.warmup && styles.setNumberWarm]}>{s.warmup ? 'W' : si + 1}</Text>
-                </Pressable>
-                <View style={{ flex: 1, paddingHorizontal: 4 }}>
-                  <NumberField
-                    value={s.reps}
-                    max={999}
-                    onChange={(reps) => patchSet(w.id, s.id, { reps })}
-                    accessibilityLabel={`Workout ${index + 1} set ${si + 1} reps`}
-                  />
-                </View>
-                <View style={{ flex: 1, paddingHorizontal: 4 }}>
-                  <NumberField
-                    decimal
-                    value={toDisplay(s.weight)}
-                    onChange={(weight) => patchSet(w.id, s.id, { weight: fromDisplay(weight) })}
-                    accessibilityLabel={`Workout ${index + 1} set ${si + 1} weight`}
-                  />
-                </View>
-                <IconButton
-                  label={`Remove set ${si + 1}`}
-                  glyph="−"
-                  danger
-                  disabled={w.sets.length === 1}
-                  onPress={() => removeSet(w.id, s.id)}
-                />
-              </FadeInView>
-            ))}
-
-            <Button label="+ Add set" variant="secondary" onPress={() => addSet(w.id)} />
-          </FadeInView>
+          <WorkoutCard
+            key={w.id}
+            workout={w}
+            index={index}
+            isLast={index === draft.workouts.length - 1}
+            onPatchWorkout={patchWorkout}
+            onPatchSet={patchSet}
+            onAddSet={addSet}
+            onRemoveSet={removeSet}
+            onMove={moveWorkout}
+            onRemove={removeWorkout}
+            onChoose={choosePicked}
+          />
         ))}
 
         <Button
@@ -293,6 +208,146 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
     </KeyboardAvoidingView>
   );
 }
+
+type WorkoutCardProps = {
+  workout: Workout;
+  index: number;
+  isLast: boolean;
+  onPatchWorkout: (workoutId: string, patch: Partial<Workout>) => void;
+  onPatchSet: (workoutId: string, setId: string, patch: Partial<WorkoutSet>) => void;
+  onAddSet: (workoutId: string) => void;
+  onRemoveSet: (workoutId: string, setId: string) => void;
+  onMove: (index: number, dir: -1 | 1) => void;
+  onRemove: (workoutId: string) => void;
+  onChoose: (workoutId: string) => void;
+};
+
+/** One workout in the editor. Memoized: typing in one workout doesn't re-render the others. */
+const WorkoutCard = memo(function WorkoutCard({
+  workout: w,
+  index,
+  isLast,
+  onPatchWorkout,
+  onPatchSet,
+  onAddSet,
+  onRemoveSet,
+  onMove,
+  onRemove,
+  onChoose,
+}: WorkoutCardProps) {
+  const { unit, toDisplay, fromDisplay } = useUnit();
+  return (
+      <FadeInView key={w.id} style={styles.card} distance={14} duration={350}>
+        <View style={styles.cardHeader}>
+          <Text style={styles.workoutIndex}>Workout {index + 1}</Text>
+          <View style={styles.iconRow}>
+            <IconButton label="Move up" glyph="↑" disabled={index === 0} onPress={() => onMove(index, -1)} />
+            <IconButton
+              label="Move down"
+              glyph="↓"
+              disabled={isLast}
+              onPress={() => onMove(index, 1)}
+            />
+            <IconButton label="Remove workout" glyph="✕" danger onPress={() => onRemove(w.id)} />
+          </View>
+        </View>
+
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel={w.name ? `Workout ${index + 1}: ${w.name}. Change` : `Choose workout ${index + 1}`}
+          onPress={() => onChoose(w.id)}
+          style={({ pressed }) => [styles.workoutPicker, pressed && { opacity: 0.8 }]}
+        >
+          <ExerciseImage exercise={getExercise(w.exerciseId)} style={styles.pickerThumb} />
+          <Text style={[styles.pickerName, !w.name && styles.pickerPlaceholder]} numberOfLines={1}>
+            {w.name || 'Choose workout'}
+          </Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+
+        <TextInput
+          value={w.note ?? ''}
+          onChangeText={(note) => onPatchWorkout(w.id, { note })}
+          placeholder="Note (grip, tempo, seat height…)"
+          placeholderTextColor={colors.muted}
+          style={styles.noteInput}
+          accessibilityLabel={`Note for workout ${index + 1}`}
+        />
+
+        {!isLast && (
+          <Pressable
+            accessibilityRole="switch"
+            accessibilityState={{ checked: !!w.supersetNext }}
+            accessibilityLabel={`Superset workout ${index + 1} with workout ${index + 2}`}
+            hitSlop={6}
+            onPress={() => onPatchWorkout(w.id, { supersetNext: !w.supersetNext })}
+            style={[styles.supersetChip, w.supersetNext && styles.supersetChipOn]}
+          >
+            <Text style={[styles.supersetText, w.supersetNext && styles.supersetTextOn]}>
+              {w.supersetNext ? '⇅ Superset with next' : 'Superset with next'}
+            </Text>
+          </Pressable>
+        )}
+
+        <View style={styles.restRow}>
+          <Text style={styles.restLabel}>Rest (sec)</Text>
+          <NumberField
+            value={w.restSeconds}
+            max={3600}
+            onChange={(restSeconds) => onPatchWorkout(w.id, { restSeconds })}
+            accessibilityLabel={`Rest seconds for workout ${index + 1}`}
+          />
+        </View>
+
+        <View style={styles.setHeader}>
+          <Text style={[styles.colHead, { width: 36 }]}>Set</Text>
+          <Text style={[styles.colHead, { flex: 1 }]}>Reps</Text>
+          <Text style={[styles.colHead, { flex: 1 }]}>Weight ({unit})</Text>
+          <View style={{ width: 36 }} />
+        </View>
+
+        {w.sets.map((s, si) => (
+          <FadeInView key={s.id} style={styles.setRow} distance={8} duration={300}>
+            <Pressable
+              accessibilityRole="switch"
+              accessibilityState={{ checked: !!s.warmup }}
+              accessibilityLabel={`Set ${si + 1} is a warm-up`}
+              hitSlop={8}
+              onPress={() => onPatchSet(w.id, s.id, { warmup: !s.warmup })}
+              style={[styles.setBadge, s.warmup && styles.setBadgeWarm]}
+            >
+              <Text style={[styles.setNumber, s.warmup && styles.setNumberWarm]}>{s.warmup ? 'W' : si + 1}</Text>
+            </Pressable>
+            <View style={{ flex: 1, paddingHorizontal: 4 }}>
+              <NumberField
+                value={s.reps}
+                max={999}
+                onChange={(reps) => onPatchSet(w.id, s.id, { reps })}
+                accessibilityLabel={`Workout ${index + 1} set ${si + 1} reps`}
+              />
+            </View>
+            <View style={{ flex: 1, paddingHorizontal: 4 }}>
+              <NumberField
+                decimal
+                value={toDisplay(s.weight)}
+                onChange={(weight) => onPatchSet(w.id, s.id, { weight: fromDisplay(weight) })}
+                accessibilityLabel={`Workout ${index + 1} set ${si + 1} weight`}
+              />
+            </View>
+            <IconButton
+              label={`Remove set ${si + 1}`}
+              glyph="−"
+              danger
+              disabled={w.sets.length === 1}
+              onPress={() => onRemoveSet(w.id, s.id)}
+            />
+          </FadeInView>
+        ))}
+
+        <Button label="+ Add set" variant="secondary" onPress={() => onAddSet(w.id)} />
+      </FadeInView>
+  );
+});
 
 function IconButton({
   label,
