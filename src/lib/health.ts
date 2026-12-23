@@ -111,6 +111,35 @@ export async function readToday(): Promise<HealthSnapshot | null> {
   return { steps, activeKcal, totalKcal };
 }
 
+/**
+ * Steps for each of the last `days` days, oldest first (the last item is today so far).
+ * Null when the steps permission hasn't been granted. A day that can't be read counts as 0.
+ */
+export async function readStepHistory(days: number): Promise<number[] | null> {
+  const hc = await load();
+  if (!hc) return null;
+  await hc.initialize();
+  const granted = (await hc.getGrantedPermissions()).some((p) => 'recordType' in p && p.recordType === 'Steps');
+  if (!granted) return null;
+
+  const now = new Date();
+  return Promise.all(
+    Array.from({ length: days }, async (_, i) => {
+      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate() - (days - 1 - i));
+      const end = i === days - 1 ? now : new Date(start.getFullYear(), start.getMonth(), start.getDate() + 1);
+      try {
+        const result = await hc.aggregateRecord({
+          recordType: 'Steps',
+          timeRangeFilter: { operator: 'between', startTime: start.toISOString(), endTime: end.toISOString() },
+        });
+        return result.COUNT_TOTAL;
+      } catch {
+        return 0;
+      }
+    }),
+  );
+}
+
 export async function openHealthSettings(): Promise<void> {
   const hc = await load();
   hc?.openHealthConnectSettings();

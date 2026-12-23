@@ -31,9 +31,6 @@ export default function UserScreen() {
   const { profile, updateProfile, sessions, clearSessions, healthStatus } = useAppData();
   const { unit, toDisplay, fromDisplay } = useUnit();
 
-  const totalSetsDone = sessions.reduce((n, s) => n + s.sets, 0);
-  const totalVolume = sessions.reduce((n, s) => n + s.volume, 0);
-
   const bmi = calculateBmi(profile.heightCm, profile.weightKg);
   const category = bmi === null ? null : bmiCategory(bmi);
   const entered = profile.heightCm > 0 || profile.weightKg > 0;
@@ -142,13 +139,7 @@ export default function UserScreen() {
         <Button label="Privacy policy" variant="ghost" onPress={() => router.push('/privacy')} />
       </FadeInView>
 
-      <FadeInView delay={200} style={styles.card}>
-        <Text style={styles.label}>All-time</Text>
-        <View style={styles.stats}>
-          <Stat label="Workouts" value={String(sessions.length)} />
-          <Stat label="Sets" value={String(totalSetsDone)} />
-          <Stat label="Volume" value={`${Math.round(toDisplay(totalVolume))} ${unit}`} />
-        </View>
+      <FadeInView delay={200}>
         <Button
           label="Clear workout history"
           variant="danger"
@@ -193,17 +184,6 @@ function BmiMarker({ position }: { position: number }) {
   );
 }
 
-function Stat({ label, value }: { label: string; value: string }) {
-  return (
-    <View style={styles.stat}>
-      <Text style={styles.statValue} numberOfLines={1} adjustsFontSizeToFit>
-        {value}
-      </Text>
-      <Text style={styles.statLabel}>{label}</Text>
-    </View>
-  );
-}
-
 const styles = StyleSheet.create({
   content: { padding: space.lg, gap: space.lg, paddingBottom: 40 },
   card: {
@@ -245,8 +225,4 @@ const styles = StyleSheet.create({
   scaleRow: { position: 'relative', width: '100%', height: 16, marginTop: 6 },
   scaleLabel: { position: 'absolute', top: 0, width: 32, marginLeft: -16, textAlign: 'center', color: colors.muted, fontSize: 11 },
   goalRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  stats: { flexDirection: 'row', gap: space.md },
-  stat: { flex: 1, backgroundColor: colors.cardAlt, borderRadius: radius.md, padding: space.md, alignItems: 'center', gap: 2 },
-  statValue: { color: colors.accent, fontSize: 20, fontWeight: '800' },
-  statLabel: { color: colors.muted, fontSize: 12 },
 });

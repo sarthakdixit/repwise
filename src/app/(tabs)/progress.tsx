@@ -1,27 +1,32 @@
 import { Ionicons } from '@expo/vector-icons';
-import { router } from 'expo-router';
 import { useMemo, useState } from 'react';
-import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { Button } from '@/components/Button';
-import { ExerciseImage } from '@/components/ExerciseImage';
 import { FadeInView } from '@/components/FadeInView';
+import { HealthCard } from '@/components/HealthCard';
 import { MiniChart } from '@/components/MiniChart';
 import { NumberField } from '@/components/NumberField';
 import { ProgressBar } from '@/components/ProgressBar';
-import { useAppData } from '@/lib/app-data';
-import { formatDay } from '@/lib/dates';
-import { getExercise } from '@/lib/exercises';
-import { exerciseSummaries, weeklyProgress } from '@/lib/stats';
+import { healthDataPossible, useAppData } from '@/lib/app-data';
+import { dateKey } from '@/lib/dates';
+import { weeklyProgress } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
+import { useStepHistory } from '@/lib/use-step-history';
 import { useUnit } from '@/lib/units';
 import { WEIGHT_RANGE_KG } from '@/lib/bmi';
 
 const WEIGHT_POINTS = 30;
-const LISTED_WEIGHTS = 5;
+/** The workouts and steps charts both show the last seven days. */
+const DAYS = 7;
+
+/** "8.2k" for a step count, so seven values fit above the bars. */
+function compact(steps: number): string {
+  return steps >= 1000 ? `${(steps / 1000).toFixed(1)}k` : String(Math.round(steps));
+}
 
 export default function ProgressScreen() {
-  const { sessions, profile, bodyWeights, logBodyWeight, removeBodyWeight } = useAppData();
+  const { sessions, profile, bodyWeights, logBodyWeight, healthStatus, healthToday } = useAppData();
   const { unit, toDisplay, fromDisplay, format } = useUnit();
   const [entry, setEntry] = useState(0);
 
@@ -29,7 +34,35 @@ export default function ProgressScreen() {
   // `today` isn't read inside, it only makes a new day (and so a new week) recompute.
   // eslint-disable-next-line react-hooks/exhaustive-deps
   const weekly = useMemo(() => weeklyProgress(sessions, profile.weeklyGoal), [sessions, profile.weeklyGoal, today]);
-  const summaries = useMemo(() => exerciseSummaries(sessions), [sessions]);
+
+  // The last seven days, oldest first, and whether a workout was finished on each.
+  const lastDays = useMemo(() => {
+    const now = new Date();
+    const days = Array.from({ length: DAYS }, (_, i) => new Date(now.getFullYear(), now.getMonth(), now.getDate() - (DAYS - 1 - i)));
+    const since = days[0].getTime();
+    const worked = new Set<string>();
+    for (const s of sessions) if (s.finishedAt >= since) worked.add(dateKey(new Date(s.finishedAt)));
+    return days.map((d) => ({
+      label: d.toLocaleDateString(undefined, { weekday: 'short' }),
+      done: worked.has(dateKey(d)),
+    }));
+    // `today` isn't read inside, it only makes a new day recompute.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [sessions, today]);
+
+  const connected = healthStatus === 'connected';
+  const stepHistory = useStepHistory(DAYS, connected, healthToday?.steps);
+  const stepLabels = useMemo(
+    () =>
+      Array.from({ length: DAYS }, (_, i) => {
+        const d = new Date();
+        d.setDate(d.getDate() - (DAYS - 1 - i));
+        return d.toLocaleDateString(undefined, { weekday: 'short' });
+      }),
+    // A new day gives new labels.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [today],
+  );
 
   const entryKg = fromDisplay(entry);
   const entryValid = entryKg >= WEIGHT_RANGE_KG.min && entryKg <= WEIGHT_RANGE_KG.max;
@@ -46,25 +79,6 @@ export default function ProgressScreen() {
   return (
     <ScrollView contentContainerStyle={styles.content} keyboardShouldPersistTaps="handled" showsVerticalScrollIndicator={false}>
       <FadeInView style={styles.card}>
-        <View style={styles.headerRow}>
-          <Text style={styles.kicker} accessibilityRole="header">This week</Text>
-          {weekly.streak > 0 && (
-            <View style={styles.streak} accessibilityLabel={`${weekly.streak} week streak`}>
-              <Ionicons name="flame" size={16} color={colors.accent} />
-              <Text style={styles.streakText}>{weekly.streak}</Text>
-            </View>
-          )}
-        </View>
-        <View style={styles.row}>
-          <Text style={styles.bigNumber} maxFontSizeMultiplier={1.2}>
-            {weekly.done}
-          </Text>
-          <Text style={styles.muted}>/ {weekly.goal} workouts</Text>
-        </View>
-        <ProgressBar progress={weekly.done / weekly.goal} />
-      </FadeInView>
-
-      <FadeInView delay={90} style={styles.card}>
         <Text style={styles.kicker} accessibilityRole="header">Body weight</Text>
         {latest ? (
           <View style={styles.row}>
@@ -106,52 +120,70 @@ export default function ProgressScreen() {
           <Text style={styles.unitLabel}>{unit}</Text>
           <Button label="Log" disabled={!entryValid} onPress={logWeight} />
         </View>
-
-        {bodyWeights
-          .slice(-LISTED_WEIGHTS)
-          .reverse()
-          .map((e) => (
-            <View key={e.id} style={styles.weightRow}>
-              <Text style={styles.weightDate}>{formatDay(e.at)}</Text>
-              <Text style={styles.weightValue}>{format(e.kg)}</Text>
-              <Pressable
-                accessibilityRole="button"
-                accessibilityLabel={`Remove entry from ${formatDay(e.at)}`}
-                onPress={() => removeBodyWeight(e.id)}
-                hitSlop={10}
-              >
-                <Text style={styles.remove}>✕</Text>
-              </Pressable>
-            </View>
-          ))}
       </FadeInView>
 
-      {summaries.length > 0 && (
-        <FadeInView delay={180} style={styles.card}>
-          <Text style={styles.kicker} accessibilityRole="header">Your workouts</Text>
-          {summaries.map((s) => (
-            <Pressable
-              key={s.key}
-              accessibilityRole="button"
-              accessibilityLabel={s.name}
-              onPress={() => router.push({ pathname: '/exercise/[key]', params: { key: s.key } })}
-              style={({ pressed }) => [styles.workoutRow, pressed && { opacity: 0.7 }]}
+      <FadeInView delay={90} style={styles.card}>
+        <View style={styles.headerRow}>
+          <Text style={styles.kicker} accessibilityRole="header">Workouts</Text>
+          {weekly.streak > 0 && (
+            <View style={styles.streak} accessibilityLabel={`${weekly.streak} week streak`}>
+              <Ionicons name="flame" size={16} color={colors.accent} />
+              <Text style={styles.streakText}>{weekly.streak}</Text>
+            </View>
+          )}
+        </View>
+        <View style={styles.row}>
+          <Text style={styles.bigNumber} maxFontSizeMultiplier={1.2}>
+            {weekly.done}
+          </Text>
+          <Text style={styles.muted}>/ {weekly.goal} this week</Text>
+        </View>
+        <ProgressBar progress={weekly.done / weekly.goal} />
+        <View style={styles.dayRow}>
+          {lastDays.map((d, i) => (
+            <View
+              key={i}
+              style={styles.dayCol}
+              accessible
+              accessibilityLabel={`${d.label}: ${d.done ? 'workout done' : 'no workout'}`}
             >
-              <ExerciseImage exercise={getExercise(s.exerciseId)} style={styles.thumb} />
-              <View style={{ flex: 1 }}>
-                <Text style={styles.workoutName} numberOfLines={1}>
-                  {s.name}
-                </Text>
-                <Text style={styles.muted}>
-                  {s.best > 0 ? `Best ${format(s.best)} · ` : ''}
-                  {s.count}×
-                </Text>
+              <View style={[styles.dayDot, d.done && styles.dayDotDone]}>
+                {d.done && <Ionicons name="checkmark" size={18} color={colors.accentText} />}
               </View>
-              <Ionicons name="chevron-forward" size={18} color={colors.muted} />
-            </Pressable>
+              <Text style={styles.dayLabel}>{d.label}</Text>
+            </View>
           ))}
-        </FadeInView>
-      )}
+        </View>
+      </FadeInView>
+
+      {/* Steps only exist where Health Connect can provide them (see Home). */}
+      {healthDataPossible(healthStatus) &&
+        (connected ? (
+          <FadeInView delay={180} style={styles.card}>
+            <Text style={styles.kicker} accessibilityRole="header">Steps</Text>
+            <View style={styles.row}>
+              <Text style={styles.bigNumber} maxFontSizeMultiplier={1.2}>
+                {(healthToday?.steps ?? 0).toLocaleString()}
+              </Text>
+              <Text style={styles.muted}>today</Text>
+            </View>
+            {stepHistory && (
+              <MiniChart
+                data={stepHistory.map((value, i) => ({
+                  label: stepLabels[i],
+                  value,
+                  highlight: i === stepHistory.length - 1,
+                }))}
+                height={110}
+                formatValue={compact}
+              />
+            )}
+          </FadeInView>
+        ) : (
+          <FadeInView delay={180}>
+            <HealthCard />
+          </FadeInView>
+        ))}
     </ScrollView>
   );
 }
@@ -183,11 +215,17 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, fontSize: 14 },
   logRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   unitLabel: { color: colors.muted, fontSize: 14, fontWeight: '600', width: 22 },
-  weightRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  weightDate: { flex: 1, color: colors.muted, fontSize: 14 },
-  weightValue: { color: colors.text, fontSize: 15, fontWeight: '700' },
-  remove: { color: colors.muted, fontSize: 14, paddingHorizontal: 4 },
-  workoutRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
-  thumb: { width: 48, height: 48, borderRadius: radius.sm },
-  workoutName: { color: colors.text, fontSize: 16, fontWeight: '700' },
+  dayRow: { flexDirection: 'row', gap: 4, marginTop: space.sm },
+  dayCol: { flex: 1, alignItems: 'center', gap: 6 },
+  dayDot: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    borderWidth: 2,
+    borderColor: colors.border,
+    alignItems: 'center',
+    justifyContent: 'center',
+  },
+  dayDotDone: { backgroundColor: colors.accent, borderColor: colors.accent },
+  dayLabel: { color: colors.muted, fontSize: 11 },
 });
