@@ -52,7 +52,13 @@ const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFin
 
 function cleanSet(v: unknown): WorkoutSet | null {
   if (!isObj(v) || !isStr(v.id) || !isNum(v.reps) || !isNum(v.weight)) return null;
-  return { id: v.id, reps: v.reps, weight: v.weight, ...(v.warmup === true ? { warmup: true } : {}) };
+  return {
+    id: v.id,
+    reps: v.reps,
+    weight: v.weight,
+    ...(isNum(v.seconds) ? { seconds: v.seconds } : {}),
+    ...(v.warmup === true ? { warmup: true } : {}),
+  };
 }
 
 function cleanWorkout(v: unknown): Workout | null {
@@ -69,6 +75,7 @@ function cleanWorkout(v: unknown): Workout | null {
     ...(isStr(v.exerciseId) ? { exerciseId: v.exerciseId } : {}),
     ...(typeof v.note === 'string' && v.note ? { note: v.note } : {}),
     ...(v.supersetNext === true ? { supersetNext: true } : {}),
+    ...(v.timed === true ? { timed: true } : {}),
   };
 }
 
@@ -82,7 +89,14 @@ function cleanLogged(v: unknown): LoggedWorkout | null {
   if (!isObj(v) || !isStr(v.key) || typeof v.name !== 'string' || !Array.isArray(v.sets)) return null;
   const sets = v.sets.flatMap((s) =>
     isObj(s) && isNum(s.reps) && isNum(s.weight)
-      ? [{ reps: s.reps, weight: s.weight, ...(s.warmup === true ? { warmup: true } : {}) }]
+      ? [
+          {
+            reps: s.reps,
+            weight: s.weight,
+            ...(s.warmup === true ? { warmup: true } : {}),
+            ...(isNum(s.seconds) ? { seconds: s.seconds } : {}),
+          },
+        ]
       : [],
   );
   return { key: v.key, name: v.name, sets, ...(isStr(v.exerciseId) ? { exerciseId: v.exerciseId } : {}) };

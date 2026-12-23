@@ -7,6 +7,10 @@ type Notif = typeof import('expo-notifications');
 const CHANNEL_ID = 'default';
 /** Android: "rest over" gets its own louder channel, with a vibration pattern (a channel's settings can't be changed once made). */
 const REST_CHANNEL_ID = 'rest';
+/** Android: the quiet, always-there "workout in progress" notification. */
+const WORKOUT_CHANNEL_ID = 'workout';
+/** Fixed id, so every update replaces the one notification instead of stacking new ones. */
+const WORKOUT_NOTIFICATION_ID = 'workout-active';
 /** How far ahead workout reminders are scheduled; they are refreshed whenever the app opens. */
 const REMINDER_DAYS = 56;
 /** iOS keeps at most 64 pending notifications, so stay well under it. */
@@ -23,9 +27,17 @@ function load(): Promise<Notif | null> {
         const N = await import('expo-notifications');
         N.setNotificationHandler({
           handleNotification: async (notification) => {
+            const kind = notification.request.content.data?.kind;
             // "Rest over" duplicates the in-app buzz, so only show it when the app is in the background.
-            const isRest = notification.request.content.data?.kind === 'rest';
-            return { shouldShowBanner: !isRest, shouldShowList: !isRest, shouldPlaySound: false, shouldSetBadge: false };
+            if (kind === 'rest') {
+              return { shouldShowBanner: false, shouldShowList: false, shouldPlaySound: false, shouldSetBadge: false };
+            }
+            // The workout status stays in the tray (quietly) even while the app is open, so it's already
+            // there when the app is minimized.
+            if (kind === 'workout') {
+              return { shouldShowBanner: false, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
+            }
+            return { shouldShowBanner: true, shouldShowList: true, shouldPlaySound: false, shouldSetBadge: false };
           },
         });
         if (Platform.OS === 'android') {
@@ -40,7 +52,16 @@ function load(): Promise<Notif | null> {
             sound: 'default',
             vibrationPattern: [0, 250, 120, 250, 120, 500],
           });
+          await N.setNotificationChannelAsync(WORKOUT_CHANNEL_ID, {
+            name: 'Workout in progress',
+            importance: N.AndroidImportance.LOW,
+            sound: null,
+            vibrationPattern: null,
+            showBadge: false,
+          });
         }
+        // A workout notification left over from a previous run (the app was closed mid-workout) is stale.
+        N.dismissNotificationAsync(WORKOUT_NOTIFICATION_ID).catch(() => {});
         return N;
       } catch {
         return null;
@@ -63,19 +84,50 @@ export async function ensureNotificationPermission(ask: boolean): Promise<boolea
   }
 }
 
-/** Notifies at `endsAt` (ms) that rest is over. Returns an id to cancel with, or null if it couldn't be scheduled. */
-export async function scheduleRestEnd(endsAt: number, body: string): Promise<string | null> {
+/**
+ * Notifies at `endsAt` (ms) that rest (or a timed set) is over. Returns an id to cancel with,
+ * or null if it couldn't be scheduled.
+ */
+export async function scheduleRestEnd(endsAt: number, body: string, title = 'Rest over'): Promise<string | null> {
   const N = await load();
   if (!N || !(await ensureNotificationPermission(false))) return null;
   const seconds = Math.round((endsAt - Date.now()) / 1000);
   if (seconds < 1) return null;
   try {
     return await N.scheduleNotificationAsync({
-      content: { title: 'Rest over', body, sound: true, data: { kind: 'rest' } },
+      content: { title, body, sound: true, data: { kind: 'rest' } },
       trigger: { type: N.SchedulableTriggerInputTypes.TIME_INTERVAL, seconds, channelId: REST_CHANNEL_ID },
     });
   } catch {
     return null;
+  }
+}
+
+/**
+ * Shows (or updates) the "workout in progress" notification: what you're on right now. On Android it can't be
+ * swiped away while the workout runs. Tapping it brings the app back to the workout.
+ */
+export async function showWorkoutStatus(title: string, body: string): Promise<void> {
+  const N = await load();
+  if (!N || !(await ensureNotificationPermission(false))) return;
+  try {
+    await N.scheduleNotificationAsync({
+      identifier: WORKOUT_NOTIFICATION_ID,
+      content: { title, body, sound: false, sticky: true, autoDismiss: false, data: { kind: 'workout' } },
+      trigger: { channelId: WORKOUT_CHANNEL_ID },
+    });
+  } catch {
+    // The tray is a convenience; the workout itself doesn't depend on it.
+  }
+}
+
+/** Removes the workout notification (the workout finished or was ended). */
+export async function clearWorkoutStatus(): Promise<void> {
+  const N = await load();
+  try {
+    await N?.dismissNotificationAsync(WORKOUT_NOTIFICATION_ID);
+  } catch {
+    // Already gone.
   }
 }
 
