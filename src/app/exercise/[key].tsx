@@ -10,6 +10,7 @@ import { formatDay } from '@/lib/dates';
 import { getExercise, useHowTo } from '@/lib/exercises';
 import { exerciseHistory, workSets } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
+import { describeLoggedSet, formatClock } from '@/lib/types';
 import { useUnit } from '@/lib/units';
 
 const CHART_POINTS = 12;
@@ -31,7 +32,12 @@ export default function ExerciseScreen() {
     sessions.flatMap((s) => s.workouts ?? []).find((w) => w.key === key)?.name ??
     key.replace(/^name:/, '');
 
-  const best = history.reduce((m, e) => Math.max(m, e.top), 0);
+  const bestWeight = history.reduce((m, e) => Math.max(m, e.top), 0);
+  const bestTime = history.reduce((m, e) => Math.max(m, e.topTime), 0);
+  // A timed workout has no weights to compare, so progress is the longest set instead.
+  const timed = bestWeight === 0 && bestTime > 0;
+  const best = timed ? bestTime : bestWeight;
+  const metric = (e: (typeof history)[number]) => (timed ? e.topTime : e.top);
   const recent = history.slice(-CHART_POINTS);
   const newestFirst = [...history].reverse().slice(0, HISTORY_ROWS);
 
@@ -58,7 +64,7 @@ export default function ExerciseScreen() {
         <FadeInView delay={120} style={styles.card}>
           <Text style={styles.kicker} accessibilityRole="header">Your progress</Text>
           <View style={styles.statsRow}>
-            <Stat label="Best" value={best > 0 ? format(best) : '—'} />
+            <Stat label="Best" value={best > 0 ? (timed ? formatClock(best) : format(best)) : '—'} />
             <Stat label="Sessions" value={String(history.length)} />
             <Stat
               label="Last"
@@ -72,10 +78,10 @@ export default function ExerciseScreen() {
             <MiniChart
               data={recent.map((e) => ({
                 label: new Date(e.at).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),
-                value: toDisplay(e.top),
-                highlight: e.top === best,
+                value: timed ? metric(e) : toDisplay(metric(e)),
+                highlight: metric(e) === best,
               }))}
-              formatValue={(v) => String(v)}
+              formatValue={(v) => (timed ? formatClock(v) : String(v))}
             />
           )}
         </FadeInView>
@@ -89,7 +95,7 @@ export default function ExerciseScreen() {
               <Text style={styles.historyDate}>{formatDay(e.at)}</Text>
               <Text style={styles.historySets} numberOfLines={2}>
                 {workSets(e.sets)
-                  .map((s) => `${toDisplay(s.weight)}×${s.reps}`)
+                  .map((s) => describeLoggedSet(s, toDisplay))
                   .join('  ')}
               </Text>
             </View>

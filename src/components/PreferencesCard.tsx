@@ -6,7 +6,7 @@ import { colors, radius, space } from '@/lib/theme';
 
 const UNITS = ['kg', 'lb'] as const;
 
-/** Weight unit, weekly workout goal and daily step goal. */
+/** Weight unit and daily step goal. */
 export function PreferencesCard() {
   const { profile, updateProfile } = useAppData();
 
@@ -31,18 +31,6 @@ export function PreferencesCard() {
             );
           })}
         </View>
-      </View>
-
-      <View style={styles.row}>
-        <Text style={[styles.label, { flex: 1 }]}>Workouts per week</Text>
-        <NumberField
-          value={profile.weeklyGoal}
-          max={14}
-          // A goal of 0 makes no sense, so blank or 0 falls back to 1.
-          onChange={(weeklyGoal) => updateProfile({ weeklyGoal: Math.max(1, weeklyGoal) })}
-          accessibilityLabel="Workouts per week"
-          style={{ width: 90 }}
-        />
       </View>
 
       <View style={styles.row}>

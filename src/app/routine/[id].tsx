@@ -22,7 +22,16 @@ import { confirmAction } from '@/lib/confirm';
 import { getExercise } from '@/lib/exercises';
 import { useRoutines } from '@/lib/routines-store';
 import { colors, radius, space } from '@/lib/theme';
-import { duplicateRoutine, newRoutine, newSet, newWorkout, type Routine, type Workout, type WorkoutSet } from '@/lib/types';
+import {
+  duplicateRoutine,
+  newRoutine,
+  newSet,
+  newWorkout,
+  setSeconds,
+  type Routine,
+  type Workout,
+  type WorkoutSet,
+} from '@/lib/types';
 import { useUnit } from '@/lib/units';
 import { pickWorkout } from '@/lib/workout-picker';
 
@@ -299,10 +308,34 @@ const WorkoutCard = memo(function WorkoutCard({
           />
         </View>
 
+        <View style={styles.modeRow} accessibilityRole="radiogroup">
+          {([false, true] as const).map((timed) => {
+            const on = !!w.timed === timed;
+            return (
+              <Pressable
+                key={String(timed)}
+                accessibilityRole="radio"
+                accessibilityState={{ checked: on }}
+                accessibilityLabel={`Workout ${index + 1} counted in ${timed ? 'time' : 'reps'}`}
+                onPress={() => onPatchWorkout(w.id, { timed })}
+                style={[styles.modeChip, on && styles.modeChipOn]}
+              >
+                <Text style={[styles.modeText, on && styles.modeTextOn]}>{timed ? 'Time' : 'Reps'}</Text>
+              </Pressable>
+            );
+          })}
+        </View>
+
         <View style={styles.setHeader}>
           <Text style={[styles.colHead, { width: 36 }]}>Set</Text>
-          <Text style={[styles.colHead, { flex: 1 }]}>Reps</Text>
-          <Text style={[styles.colHead, { flex: 1 }]}>Weight ({unit})</Text>
+          {w.timed ? (
+            <Text style={[styles.colHead, { flex: 1 }]}>Time (sec)</Text>
+          ) : (
+            <>
+              <Text style={[styles.colHead, { flex: 1 }]}>Reps</Text>
+              <Text style={[styles.colHead, { flex: 1 }]}>Weight ({unit})</Text>
+            </>
+          )}
           <View style={{ width: 36 }} />
         </View>
 
@@ -318,22 +351,35 @@ const WorkoutCard = memo(function WorkoutCard({
             >
               <Text style={[styles.setNumber, s.warmup && styles.setNumberWarm]}>{s.warmup ? 'W' : si + 1}</Text>
             </Pressable>
-            <View style={{ flex: 1, paddingHorizontal: 4 }}>
-              <NumberField
-                value={s.reps}
-                max={999}
-                onChange={(reps) => onPatchSet(w.id, s.id, { reps })}
-                accessibilityLabel={`Workout ${index + 1} set ${si + 1} reps`}
-              />
-            </View>
-            <View style={{ flex: 1, paddingHorizontal: 4 }}>
-              <NumberField
-                decimal
-                value={toDisplay(s.weight)}
-                onChange={(weight) => onPatchSet(w.id, s.id, { weight: fromDisplay(weight) })}
-                accessibilityLabel={`Workout ${index + 1} set ${si + 1} weight`}
-              />
-            </View>
+            {w.timed ? (
+              <View style={{ flex: 1, paddingHorizontal: 4 }}>
+                <NumberField
+                  value={setSeconds(s)}
+                  max={3600}
+                  onChange={(seconds) => onPatchSet(w.id, s.id, { seconds })}
+                  accessibilityLabel={`Workout ${index + 1} set ${si + 1} seconds`}
+                />
+              </View>
+            ) : (
+              <>
+                <View style={{ flex: 1, paddingHorizontal: 4 }}>
+                  <NumberField
+                    value={s.reps}
+                    max={999}
+                    onChange={(reps) => onPatchSet(w.id, s.id, { reps })}
+                    accessibilityLabel={`Workout ${index + 1} set ${si + 1} reps`}
+                  />
+                </View>
+                <View style={{ flex: 1, paddingHorizontal: 4 }}>
+                  <NumberField
+                    decimal
+                    value={toDisplay(s.weight)}
+                    onChange={(weight) => onPatchSet(w.id, s.id, { weight: fromDisplay(weight) })}
+                    accessibilityLabel={`Workout ${index + 1} set ${si + 1} weight`}
+                  />
+                </View>
+              </>
+            )}
             <IconButton
               label={`Remove set ${si + 1}`}
               glyph="−"
@@ -416,6 +462,19 @@ const styles = StyleSheet.create({
   pickerName: { flex: 1, color: colors.text, fontSize: 17, fontWeight: '700' },
   pickerPlaceholder: { color: colors.muted, fontWeight: '600' },
   restRow: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  modeRow: { flexDirection: 'row', gap: space.sm },
+  modeChip: {
+    flex: 1,
+    paddingVertical: 9,
+    borderRadius: radius.md,
+    borderWidth: 1,
+    borderColor: colors.border,
+    backgroundColor: colors.cardAlt,
+    alignItems: 'center',
+  },
+  modeChipOn: { borderColor: colors.accent, backgroundColor: colors.accent },
+  modeText: { color: colors.muted, fontSize: 14, fontWeight: '600' },
+  modeTextOn: { color: colors.accentText, fontWeight: '800' },
   restLabel: { color: colors.muted, fontSize: 14 },
   setHeader: { flexDirection: 'row', alignItems: 'center' },
   colHead: { color: colors.muted, fontSize: 12, fontWeight: '600', textAlign: 'center' },

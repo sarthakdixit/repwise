@@ -17,7 +17,8 @@ import { workoutKey, type LoggedWorkout } from './types';
  * is still read as it is.
  */
 
-type StoredSet = [number, number] | [number, number, 1];
+// A timed set adds its seconds as a 4th item: [0, 0, 0, 45] (the 3rd item is the warm-up flag).
+type StoredSet = [number, number] | [number, number, 1] | [number, number, 0 | 1, number];
 
 type StoredWorkout = {
   /** Catalog id. */
@@ -49,7 +50,12 @@ function encodeWorkout(w: LoggedWorkout): StoredWorkout {
   const sets: StoredSet[] = new Array(w.sets.length);
   for (let i = 0; i < w.sets.length; i++) {
     const s = w.sets[i];
-    sets[i] = s.warmup ? [s.reps, s.weight, 1] : [s.reps, s.weight];
+    sets[i] =
+      s.seconds !== undefined
+        ? [s.reps, s.weight, s.warmup ? 1 : 0, s.seconds]
+        : s.warmup
+          ? [s.reps, s.weight, 1]
+          : [s.reps, s.weight];
   }
   const out: StoredWorkout = { s: sets };
   if (w.exerciseId) out.e = w.exerciseId;
@@ -63,7 +69,10 @@ function decodeWorkout(w: StoredWorkout): LoggedWorkout {
   const sets: LoggedWorkout['sets'] = new Array(w.s.length);
   for (let i = 0; i < w.s.length; i++) {
     const s = w.s[i];
-    sets[i] = s.length === 3 && s[2] ? { reps: s[0], weight: s[1], warmup: true } : { reps: s[0], weight: s[1] };
+    const set: LoggedWorkout['sets'][number] = { reps: s[0], weight: s[1] };
+    if (s.length >= 3 && s[2]) set.warmup = true;
+    if (s.length === 4) set.seconds = s[3];
+    sets[i] = set;
   }
   const out: LoggedWorkout = { key: '', name, sets };
   if (w.e) out.exerciseId = w.e;

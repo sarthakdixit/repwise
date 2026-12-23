@@ -2,7 +2,7 @@ import { Ionicons } from '@expo/vector-icons';
 import * as Haptics from 'expo-haptics';
 import { activateKeepAwakeAsync, deactivateKeepAwake } from 'expo-keep-awake';
 import { router, useLocalSearchParams } from 'expo-router';
-import { useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Platform, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
@@ -14,24 +14,35 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { useAppData, type Session } from '@/lib/app-data';
 import { confirmAction } from '@/lib/confirm';
 import { getExercise } from '@/lib/exercises';
-import { cancelNotification, scheduleRestEnd } from '@/lib/notifications';
+import { cancelNotification, clearWorkoutStatus, scheduleRestEnd, showWorkoutStatus } from '@/lib/notifications';
 import { playRestEndAlert, prepareRestAlert } from '@/lib/rest-alert';
 import { useRoutines } from '@/lib/routines-store';
 import { findRecords, lastPerformance, volumeOf, workSets, type RecordHit } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
 import {
+  describeLoggedSet,
   formatClock,
+  setSeconds,
   totalSets,
   uid,
   workoutKey,
   type LoggedWorkout,
   type Routine,
   type Workout,
+  type WorkoutSet,
 } from '@/lib/types';
 import { useUnit } from '@/lib/units';
 
-type Phase = 'work' | 'rest' | 'done';
+/** work: choose reps/weight (or press Start on a timed set) · hold: a timed set is running · rest · done. */
+type Phase = 'work' | 'hold' | 'rest' | 'done';
 type Step = { w: number; s: number };
+
+/** One set as short text: "0:45" for a timed set, "10 reps × 60 kg" otherwise. */
+function setSummary(w: Workout, s: WorkoutSet, format: (kg: number) => string): string {
+  return w.timed ? formatClock(setSeconds(s)) : `${s.reps} reps × ${format(s.weight)}`;
+}
+
+const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
 export default function PlayScreen() {
   const { id } = useLocalSearchParams<{ id: string }>();
@@ -79,6 +90,7 @@ function buildSteps(workouts: Workout[]): { steps: Step[]; groupOf: number[] } {
 /** Fill unset (0) weights from the last time each workout was done, so there's less to type. */
 function prefillFromHistory(workouts: Workout[], sessions: Session[]): Workout[] {
   return workouts.map((w) => {
+    if (w.timed) return w; // Timed sets have no weight to carry over.
     const last = lastPerformance(sessions, workoutKey(w));
     const lastWork = last ? workSets(last.sets) : [];
     if (lastWork.length === 0) return w;
@@ -121,6 +133,10 @@ function Player({ routine }: { routine: Routine }) {
   const [restEndsAt, setRestEndsAt] = useState(0);
   const [restTotalMs, setRestTotalMs] = useState(0);
   const [remainingSec, setRemainingSec] = useState(0);
+  // A running timed set.
+  const [holdEndsAt, setHoldEndsAt] = useState(0);
+  const [holdTotalMs, setHoldTotalMs] = useState(0);
+  const [holdRemaining, setHoldRemaining] = useState(0);
   const [startedAt] = useState(() => Date.now());
   const [finishedAt, setFinishedAt] = useState<number | null>(null);
   const [records, setRecords] = useState<RecordHit[]>([]);
@@ -134,19 +150,28 @@ function Player({ routine }: { routine: Routine }) {
   const currentKey = workoutKey(workout);
   const last = useMemo(() => lastPerformance(sessions, currentKey), [sessions, currentKey]);
 
-  const logged = (): LoggedWorkout[] =>
-    workouts.map((w) => ({
+  // A timed set is logged by its seconds alone (no reps or weight, so it adds nothing to volume or records).
+  const logged = (ws: Workout[] = workouts): LoggedWorkout[] =>
+    ws.map((w) => ({
       key: workoutKey(w),
       name: w.name,
       exerciseId: w.exerciseId,
-      sets: w.sets.map((s) => ({ reps: s.reps, weight: s.weight, ...(s.warmup ? { warmup: true } : {}) })),
+      sets: w.sets.map((s) => ({
+        reps: w.timed ? 0 : s.reps,
+        weight: w.timed ? 0 : s.weight,
+        ...(w.timed ? { seconds: setSeconds(s) } : {}),
+        ...(s.warmup ? { warmup: true } : {}),
+      })),
     }));
 
-  const volume = workouts.reduce((sum, w) => sum + volumeOf(w.sets), 0);
+  const volume = workouts.reduce((sum, w) => (w.timed ? sum : sum + volumeOf(w.sets)), 0);
 
-  // Did any reps or weight differ from the routine as saved?
+  // Did any reps, weight or time differ from the routine as saved?
   const changedFromRoutine = routine.workouts.some((w, wi) =>
-    w.sets.some((s, si) => s.reps !== workouts[wi].sets[si].reps || s.weight !== workouts[wi].sets[si].weight),
+    w.sets.some((s, si) => {
+      const now = workouts[wi].sets[si];
+      return w.timed ? setSeconds(s) !== setSeconds(now) : s.reps !== now.reps || s.weight !== now.weight;
+    }),
   );
 
   const buzz = useCallback(() => {
@@ -169,7 +194,8 @@ function Player({ routine }: { routine: Routine }) {
       const left = restEndsAt - Date.now();
       if (left <= 0) {
         setRemainingSec(0);
-        endRest(true);
+        // Rest ran out while the app was minimized: the notification already told you, so skip the chime.
+        endRest(left > -2000);
       } else {
         setRemainingSec(Math.ceil(left / 1000));
       }
@@ -179,17 +205,20 @@ function Player({ routine }: { routine: Routine }) {
     return () => clearInterval(timer);
   }, [phase, restEndsAt, endRest]);
 
-  // A notification for when rest ends, for people who lock their phone between sets. It's cancelled
-  // when rest is skipped, adjusted or the screen closes (and isn't shown while the app is open).
+  // A notification for when rest (or a timed set) ends, for people who lock their phone or switch apps.
+  // It's cancelled when rest is skipped, adjusted or the screen closes (and isn't shown while the app is open).
   const nextStep = steps[stepIndex + 1];
   const nextLabel = nextStep
     ? `Next: ${routine.workouts[nextStep.w].name}, set ${nextStep.s + 1}`
     : 'Time for the next set';
+  const timerEndsAt = phase === 'rest' ? restEndsAt : phase === 'hold' ? holdEndsAt : 0;
+  const alertTitle = phase === 'hold' ? 'Time is up' : 'Rest over';
+  const alertBody = phase === 'hold' ? `${workout.name}, set ${step.s + 1} done` : nextLabel;
   useEffect(() => {
-    if (phase !== 'rest') return;
+    if (!timerEndsAt) return;
     let cancelled = false;
     let id: string | null = null;
-    scheduleRestEnd(restEndsAt, nextLabel).then((scheduledId) => {
+    scheduleRestEnd(timerEndsAt, alertBody, alertTitle).then((scheduledId) => {
       if (cancelled) cancelNotification(scheduledId);
       else id = scheduledId;
     });
@@ -197,9 +226,33 @@ function Player({ routine }: { routine: Routine }) {
       cancelled = true;
       cancelNotification(id);
     };
-  }, [phase, restEndsAt, nextLabel]);
+  }, [timerEndsAt, alertTitle, alertBody]);
 
-  const updateSet = (wi: number, si: number, patch: { reps?: number; weight?: number }) =>
+  // The "workout in progress" notification: where you are right now, kept in the tray while you work so the
+  // routine is one tap away after the app is minimized. Typing reps or weight updates it after a short pause.
+  const nextWorkout = nextStep ? workouts[nextStep.w] : undefined;
+  const statusTitle =
+    phase === 'rest'
+      ? `Rest until ${clockTime(restEndsAt)}`
+      : phase === 'hold'
+        ? `${workout.name} · until ${clockTime(holdEndsAt)}`
+        : `${workout.name} · Set ${step.s + 1} of ${workout.sets.length}`;
+  const statusBody =
+    phase === 'rest' && nextStep && nextWorkout
+      ? `Next: ${nextWorkout.name}, set ${nextStep.s + 1} · ${setSummary(nextWorkout, nextWorkout.sets[nextStep.s], format)}`
+      : `${phase === 'hold' ? `Set ${step.s + 1} of ${workout.sets.length}` : setSummary(workout, workout.sets[step.s], format)} · ${routine.name} ${completed}/${total}`;
+  useEffect(() => {
+    if (phase === 'done') {
+      clearWorkoutStatus();
+      return;
+    }
+    const timer = setTimeout(() => showWorkoutStatus(statusTitle, statusBody), 400);
+    return () => clearTimeout(timer);
+  }, [phase, statusTitle, statusBody]);
+  // Leaving the screen ends the workout, so the notification goes too.
+  useEffect(() => () => void clearWorkoutStatus(), []);
+
+  const updateSet = (wi: number, si: number, patch: { reps?: number; weight?: number; seconds?: number }) =>
     setWorkouts((ws) =>
       ws.map((w, i) =>
         i === wi ? { ...w, sets: w.sets.map((s, j) => (j === si ? { ...s, ...patch } : s)) } : w,
@@ -214,11 +267,24 @@ function Player({ routine }: { routine: Routine }) {
     return routine.workouts[current.w].restSeconds;
   };
 
-  const completeSet = () => {
+  /**
+   * Finishes the current set. For a timed set, `heldSeconds` is how long it actually ran, and `at` is when it
+   * ended (rest counts from then, even if the app only noticed later because it was minimized).
+   */
+  const completeSet = (heldSeconds?: number, at: number = Date.now()) => {
+    const finalWorkouts =
+      heldSeconds === undefined
+        ? workouts
+        : workouts.map((w, wi) =>
+            wi === step.w
+              ? { ...w, sets: w.sets.map((s, si) => (si === step.s ? { ...s, seconds: heldSeconds } : s)) }
+              : w,
+          );
+    if (heldSeconds !== undefined) setWorkouts(finalWorkouts);
     setCompleted(completed + 1);
     if (stepIndex >= total - 1) {
       const now = Date.now();
-      const loggedWorkouts = logged();
+      const loggedWorkouts = logged(finalWorkouts);
       setFinishedAt(now);
       setRecords(findRecords(loggedWorkouts, sessions));
       addSession({
@@ -228,7 +294,7 @@ function Player({ routine }: { routine: Routine }) {
         finishedAt: now,
         durationSec: Math.round((now - startedAt) / 1000),
         sets: total,
-        volume,
+        volume: loggedWorkouts.reduce((sum, w) => sum + volumeOf(w.sets), 0),
         workouts: loggedWorkouts,
       });
       setPhase('done');
@@ -238,13 +304,53 @@ function Player({ routine }: { routine: Routine }) {
     const restMs = restSecondsAfter(stepIndex) * 1000;
     if (restMs <= 0) {
       setStepIndex(stepIndex + 1);
+      setPhase('work');
       return;
     }
     setRestTotalMs(restMs);
-    setRemainingSec(Math.ceil(restMs / 1000));
-    setRestEndsAt(Date.now() + restMs);
+    setRemainingSec(Math.max(0, Math.ceil((at + restMs - Date.now()) / 1000)));
+    setRestEndsAt(at + restMs);
     setPhase('rest');
   };
+
+  /** Starts the countdown of a timed set. */
+  const startHold = () => {
+    const ms = Math.max(1, setSeconds(workout.sets[step.s])) * 1000;
+    setHoldTotalMs(ms);
+    setHoldRemaining(Math.ceil(ms / 1000));
+    setHoldEndsAt(Date.now() + ms);
+    setPhase('hold');
+  };
+
+  /** Ends a timed set early, logging the time actually done. */
+  const finishHold = () => {
+    const elapsed = Math.round((Date.now() - (holdEndsAt - holdTotalMs)) / 1000);
+    completeSet(Math.max(1, Math.min(Math.round(holdTotalMs / 1000), elapsed)));
+  };
+
+  // The timer below fires from an interval, so it calls the newest completeSet through a ref.
+  const completeRef = useRef(completeSet);
+  useEffect(() => {
+    completeRef.current = completeSet;
+  });
+
+  // Timed-set countdown, driven by an end timestamp like rest, so it stays right while minimized.
+  useEffect(() => {
+    if (phase !== 'hold') return;
+    const tick = () => {
+      const left = holdEndsAt - Date.now();
+      if (left <= 0) {
+        setHoldRemaining(0);
+        if (left > -2000) playRestEndAlert();
+        completeRef.current(Math.round(holdTotalMs / 1000), holdEndsAt);
+      } else {
+        setHoldRemaining(Math.ceil(left / 1000));
+      }
+    };
+    tick();
+    const timer = setInterval(tick, 250);
+    return () => clearInterval(timer);
+  }, [phase, holdEndsAt, holdTotalMs]);
 
   const adjustRest = (deltaSeconds: number) => {
     const next = restEndsAt + deltaSeconds * 1000;
@@ -261,6 +367,7 @@ function Player({ routine }: { routine: Routine }) {
           ...s,
           reps: workouts[wi].sets[si].reps,
           weight: workouts[wi].sets[si].weight,
+          ...(w.timed ? { seconds: setSeconds(workouts[wi].sets[si]) } : {}),
         })),
       })),
     });
@@ -275,7 +382,7 @@ function Player({ routine }: { routine: Routine }) {
   const lastText = last
     ? workSets(last.sets)
         .slice(0, 5)
-        .map((s) => `${toDisplay(s.weight)}×${s.reps}`)
+        .map((s) => describeLoggedSet(s, toDisplay))
         .join('  ')
     : null;
 
@@ -318,7 +425,12 @@ function Player({ routine }: { routine: Routine }) {
               Set {step.s + 1} of {workout.sets.length}
             </Text>
             {workout.note ? <Text style={styles.note}>{workout.note}</Text> : null}
-            {lastText ? <Text style={styles.last}>Last time · {lastText} {unit}</Text> : null}
+            {lastText ? (
+              <Text style={styles.last}>
+                Last time · {lastText}
+                {workout.timed ? '' : ` ${unit}`}
+              </Text>
+            ) : null}
 
             <ExerciseDemo exercise={getExercise(workout.exerciseId)} style={styles.demo} />
 
@@ -332,9 +444,18 @@ function Player({ routine }: { routine: Routine }) {
                       {done ? '✓' : s.warmup ? 'W' : si + 1}
                     </Text>
                     {done ? (
-                      <Text style={styles.doneText}>
-                        {s.reps} reps × {format(s.weight)}
-                      </Text>
+                      <Text style={styles.doneText}>{setSummary(workout, s, format)}</Text>
+                    ) : workout.timed ? (
+                      <View style={styles.field}>
+                        <NumberField
+                          value={setSeconds(s)}
+                          max={3600}
+                          onChange={(seconds) => updateSet(step.w, si, { seconds })}
+                          accessibilityLabel={`Set ${si + 1} seconds`}
+                          style={current && styles.bigField}
+                        />
+                        <Text style={styles.unit}>sec</Text>
+                      </View>
                     ) : (
                       <>
                         <View style={styles.field}>
@@ -365,7 +486,42 @@ function Player({ routine }: { routine: Routine }) {
             </View>
           </ScrollView>
           <View style={styles.footer}>
-            <Button label="Complete" size="lg" onPress={completeSet} />
+            {workout.timed ? (
+              <Button label="Start" size="lg" onPress={startHold} />
+            ) : (
+              <Button label="Complete" size="lg" onPress={() => completeSet()} />
+            )}
+          </View>
+        </FadeInView>
+      )}
+
+      {phase === 'hold' && (
+        <FadeInView key={`hold-${stepIndex}`} style={styles.phase} distance={16} duration={380}>
+          <View style={[styles.body, styles.restBody]}>
+            <Text style={styles.kicker} accessibilityRole="header">
+              {workout.name}
+            </Text>
+            <Text
+              style={styles.clock}
+              accessibilityRole="timer"
+              accessibilityLabel={`${holdRemaining} seconds left`}
+              maxFontSizeMultiplier={1.2}
+            >
+              {formatClock(holdRemaining)}
+            </Text>
+            <View style={{ width: '80%' }}>
+              <ProgressBar
+                progress={holdTotalMs > 0 ? Math.min(1, Math.max(0, 1 - ((holdRemaining - 1) * 1000) / holdTotalMs)) : 1}
+                duration={1000}
+                linear
+              />
+            </View>
+            <Text style={styles.sub}>
+              Set {step.s + 1} of {workout.sets.length}
+            </Text>
+          </View>
+          <View style={styles.footer}>
+            <Button label="Finish" size="lg" variant="secondary" onPress={finishHold} />
           </View>
         </FadeInView>
       )}
@@ -429,7 +585,7 @@ function Player({ routine }: { routine: Routine }) {
           </ScrollView>
           <FadeInView delay={650} style={[styles.footer, { gap: space.sm }]}>
             {changedFromRoutine && !savedToRoutine && (
-              <Button label="Save these weights to routine" variant="secondary" onPress={saveWeightsToRoutine} />
+              <Button label="Save changes to routine" variant="secondary" onPress={saveWeightsToRoutine} />
             )}
             {savedToRoutine && <Text style={styles.savedNote}>✓ Routine updated</Text>}
             <Button label="Finish" size="lg" onPress={() => router.back()} />
@@ -451,7 +607,7 @@ function UpNext({ workouts, next, current }: { workouts: Workout[]; next?: Step;
       <Text style={styles.upNextKicker}>{newWorkout ? 'Next workout' : 'Next set'}</Text>
       <Text style={styles.upNextTitle}>{w.name}</Text>
       <Text style={styles.sub}>
-        Set {next.s + 1} of {w.sets.length} · {s.reps} reps × {format(s.weight)}
+        Set {next.s + 1} of {w.sets.length} · {setSummary(w, s, format)}
       </Text>
     </View>
   );

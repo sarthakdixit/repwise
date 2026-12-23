@@ -16,11 +16,18 @@ export function volumeOf(sets: LoggedSet[]): number {
   return workSets(sets).reduce((sum, s) => sum + s.reps * s.weight, 0);
 }
 
+/** Longest time held or worked in a list of sets (0 if none are timed). */
+export function topSeconds(sets: LoggedSet[]): number {
+  return workSets(sets).reduce((best, s) => ((s.seconds ?? 0) > best ? (s.seconds ?? 0) : best), 0);
+}
+
 export type ExerciseEntry = {
   sessionId: string;
   at: number;
   sets: LoggedSet[];
   top: number;
+  /** Longest single set, for timed workouts. */
+  topTime: number;
   volume: number;
 };
 
@@ -30,7 +37,14 @@ export function exerciseHistory(sessions: Session[], key: string): ExerciseEntry
   for (const s of sessions) {
     const w = s.workouts?.find((x) => x.key === key);
     if (!w) continue;
-    out.push({ sessionId: s.id, at: s.finishedAt, sets: w.sets, top: topWeight(w.sets), volume: volumeOf(w.sets) });
+    out.push({
+      sessionId: s.id,
+      at: s.finishedAt,
+      sets: w.sets,
+      top: topWeight(w.sets),
+      topTime: topSeconds(w.sets),
+      volume: volumeOf(w.sets),
+    });
   }
   return out.sort((a, b) => a.at - b.at);
 }
@@ -53,6 +67,7 @@ export function lastPerformance(sessions: Session[], key: string): ExerciseEntry
     at: latest.finishedAt,
     sets: latestWorkout.sets,
     top: topWeight(latestWorkout.sets),
+    topTime: topSeconds(latestWorkout.sets),
     volume: volumeOf(latestWorkout.sets),
   };
 }

@@ -2,6 +2,8 @@ export type WorkoutSet = {
   id: string;
   reps: number;
   weight: number; // always stored in kg; shown in the user's chosen unit
+  /** Target duration for a timed workout (planks, holds, cardio). Unused by rep-based workouts. */
+  seconds?: number;
   /** Warm-up sets are done but don't count toward volume, records or "last time". */
   warmup?: boolean;
 };
@@ -9,6 +11,8 @@ export type WorkoutSet = {
 export type Workout = {
   id: string;
   name: string;
+  /** Sets are counted in time instead of reps and weight. */
+  timed?: boolean;
   /** Set when chosen from the workout catalog; used to show its photos and instructions. */
   exerciseId?: string;
   note?: string;
@@ -27,7 +31,13 @@ export type Routine = {
 };
 
 /** What was actually done for one set of a finished workout. */
-export type LoggedSet = { reps: number; weight: number; warmup?: boolean };
+export type LoggedSet = {
+  reps: number;
+  weight: number;
+  warmup?: boolean;
+  /** Seconds held or worked, for timed workouts (reps and weight are 0 then). */
+  seconds?: number;
+};
 
 /** One workout as it was performed in a finished session. */
 export type LoggedWorkout = {
@@ -41,6 +51,7 @@ export type LoggedWorkout = {
 export const DEFAULT_REPS = 10;
 export const DEFAULT_WEIGHT = 0;
 export const DEFAULT_REST_SECONDS = 60;
+export const DEFAULT_SECONDS = 30;
 
 export function uid(): string {
   return `${Date.now().toString(36)}${Math.random().toString(36).slice(2, 9)}`;
@@ -56,7 +67,13 @@ export function newSet(from?: WorkoutSet): WorkoutSet {
     id: uid(),
     reps: from?.reps ?? DEFAULT_REPS,
     weight: from?.weight ?? DEFAULT_WEIGHT,
+    ...(from?.seconds !== undefined ? { seconds: from.seconds } : {}),
   };
+}
+
+/** Target seconds of a timed set (routines saved before timed workouts existed have none). */
+export function setSeconds(s: { seconds?: number }): number {
+  return s.seconds ?? DEFAULT_SECONDS;
 }
 
 /** A new workout always starts with exactly one set. */
@@ -100,4 +117,9 @@ export function formatClock(totalSeconds: number): string {
   const s = Math.max(0, Math.round(totalSeconds));
   const m = Math.floor(s / 60);
   return `${m}:${String(s % 60).padStart(2, '0')}`;
+}
+
+/** One finished set as short text: "0:45" for a timed set, "60×8" (weight × reps) otherwise. */
+export function describeLoggedSet(s: LoggedSet, toDisplay: (kg: number) => number): string {
+  return s.seconds !== undefined ? formatClock(s.seconds) : `${toDisplay(s.weight)}×${s.reps}`;
 }
