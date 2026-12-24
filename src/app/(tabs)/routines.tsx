@@ -2,8 +2,8 @@ import { router } from 'expo-router';
 import { memo, useCallback } from 'react';
 import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 
-import { Button } from '@/components/Button';
 import { FadeInView } from '@/components/FadeInView';
+import { IconButton } from '@/components/IconButton';
 import { animateNextLayout } from '@/lib/animate';
 import { confirmAction } from '@/lib/confirm';
 import { useRoutines } from '@/lib/routines-store';
@@ -35,10 +35,12 @@ const RoutineCard = memo(function RoutineCard({
         </Text>
       </Pressable>
       <View style={styles.cardActions}>
-        <Button label="Delete" variant="danger" onPress={() => onDelete(routine)} style={{ flex: 1 }} />
-        <Button label="Edit" variant="secondary" onPress={edit} style={{ flex: 1 }} />
-        <Button
-          label="Start"
+        <IconButton icon="trash-outline" label={`Delete ${routine.name}`} variant="danger" onPress={() => onDelete(routine)} style={{ flex: 1 }} />
+        <IconButton icon="create-outline" label={`Edit ${routine.name}`} variant="secondary" onPress={edit} style={{ flex: 1 }} />
+        <IconButton
+          icon="play"
+          label={`Start ${routine.name}`}
+          variant="primary"
           disabled={sets === 0}
           onPress={() => router.push({ pathname: '/play/[id]', params: { id: routine.id } })}
           style={{ flex: 1 }}
@@ -90,13 +92,21 @@ export default function RoutinesScreen() {
         }
       />
       <View style={styles.footer}>
-        <Button
-          label="+ New routine"
+        <IconButton
+          icon="add"
+          label="New routine"
+          variant="primary"
           size="lg"
           style={{ flex: 1 }}
           onPress={() => router.push({ pathname: '/routine/[id]', params: { id: 'new' } })}
         />
-        <Button label="Starters" size="lg" variant="secondary" onPress={() => router.push('/templates')} />
+        <IconButton
+          icon="albums-outline"
+          label="Starter routines"
+          variant="secondary"
+          size="lg"
+          onPress={() => router.push('/templates')}
+        />
       </View>
     </View>
   );

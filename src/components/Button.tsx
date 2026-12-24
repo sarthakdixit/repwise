@@ -4,14 +4,21 @@ import { Animated, Pressable, StyleSheet, Text, type StyleProp, type ViewStyle }
 import { prefersReducedMotion, useNativeDriver } from '@/lib/animate';
 import { colors, radius } from '@/lib/theme';
 
+export type ButtonVariant = 'primary' | 'secondary' | 'danger' | 'ghost';
+
 type Props = {
   label: string;
   onPress: () => void;
-  variant?: 'primary' | 'secondary' | 'danger' | 'ghost';
+  variant?: ButtonVariant;
   disabled?: boolean;
   style?: StyleProp<ViewStyle>;
   size?: 'md' | 'lg';
 };
+
+/** Text (or icon) color that goes with a button variant. */
+export function variantColor(variant: ButtonVariant): string {
+  return variant === 'primary' ? colors.accentText : variant === 'danger' ? colors.danger : colors.text;
+}
 
 export function Button({ label, onPress, variant = 'primary', disabled, style, size = 'md' }: Props) {
   const [scale] = useState(() => new Animated.Value(1));
@@ -36,7 +43,7 @@ export function Button({ label, onPress, variant = 'primary', disabled, style, s
           style={[
             styles.label,
             size === 'lg' && { fontSize: 18 },
-            { color: variant === 'primary' ? colors.accentText : variant === 'danger' ? colors.danger : colors.text },
+            { color: variantColor(variant) },
           ]}
         >
           {label}
@@ -59,7 +66,7 @@ const styles = StyleSheet.create({
   label: { fontSize: 15, fontWeight: '700' },
 });
 
-const variantStyles = StyleSheet.create({
+export const variantStyles = StyleSheet.create({
   primary: { backgroundColor: colors.accent },
   secondary: { backgroundColor: colors.cardAlt, borderWidth: 1, borderColor: colors.border },
   danger: { backgroundColor: 'transparent', borderWidth: 1, borderColor: colors.danger },

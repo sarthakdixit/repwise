@@ -136,10 +136,6 @@ export default function UserScreen() {
       </FadeInView>
 
       <FadeInView delay={190}>
-        <Button label="Privacy policy" variant="ghost" onPress={() => router.push('/privacy')} />
-      </FadeInView>
-
-      <FadeInView delay={200}>
         <Button
           label="Clear workout history"
           variant="danger"
@@ -153,6 +149,10 @@ export default function UserScreen() {
             )
           }
         />
+      </FadeInView>
+
+      <FadeInView delay={200}>
+        <Button label="Privacy policy" variant="ghost" onPress={() => router.push('/privacy')} />
       </FadeInView>
     </ScrollView>
   );
