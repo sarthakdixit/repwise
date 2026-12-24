@@ -1,33 +1,27 @@
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 
 import { useAppData } from './app-data';
 import { ensureNotificationPermission } from './notifications';
-import { usePersistentState } from './persist';
 
 /**
- * Asks for every permission the app uses, once, at first launch:
+ * Asks for the permissions the app uses at every launch, for as long as they haven't been allowed:
  * - read access to steps and calories in Google Health Connect (Android)
  * - notifications, for workout reminders and the "rest over" alert
- * Later launches don't nag: Home keeps a "Connect" button, and reminders are switched on in the User tab.
+ * Anything already allowed is skipped, so once everything is granted nothing is shown. The two prompts come one
+ * after the other, never on top of each other. (Android stops showing the notification prompt itself after it
+ * has been refused twice; the prompt can only be turned back on in the phone's settings then.)
  */
 export function useStartupPermissions(enabled: boolean) {
   const { healthStatus, connectHealth } = useAppData();
-  const [healthAsked, setHealthAsked, healthAskedLoaded] = usePersistentState('gym_hop.permissionsAsked.v2', false);
-  const [notificationsAsked, setNotificationsAsked, notificationsAskedLoaded] = usePersistentState(
-    'gym_hop.notificationsAsked.v1',
-    false,
-  );
+  const started = useRef(false);
 
   useEffect(() => {
-    if (!enabled || !healthAskedLoaded || healthAsked) return;
-    if (healthStatus !== 'needs-permission') return;
-    setHealthAsked(true);
-    connectHealth();
-  }, [enabled, healthAskedLoaded, healthAsked, healthStatus, connectHealth, setHealthAsked]);
-
-  useEffect(() => {
-    if (!enabled || !notificationsAskedLoaded || notificationsAsked) return;
-    setNotificationsAsked(true);
-    ensureNotificationPermission(true);
-  }, [enabled, notificationsAskedLoaded, notificationsAsked, setNotificationsAsked]);
+    // Wait until the app knows whether Health Connect is usable here.
+    if (!enabled || started.current || healthStatus === 'checking') return;
+    started.current = true;
+    (async () => {
+      if (healthStatus === 'needs-permission') await connectHealth();
+      await ensureNotificationPermission(true);
+    })().catch(() => {});
+  }, [enabled, healthStatus, connectHealth]);
 }
