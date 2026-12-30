@@ -3,6 +3,7 @@ import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
+import { ArchiveCard } from '@/components/ArchiveCard';
 import { BackupCard } from '@/components/BackupCard';
 import { Button } from '@/components/Button';
 import { FadeInView } from '@/components/FadeInView';
@@ -139,6 +140,10 @@ export default function UserScreen() {
 
       <FadeInView delay={175}>
         <BackupCard />
+      </FadeInView>
+
+      <FadeInView delay={185}>
+        <ArchiveCard />
       </FadeInView>
 
       <FadeInView delay={190}>

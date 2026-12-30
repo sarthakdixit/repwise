@@ -1,6 +1,8 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import { useEffect, useRef, useState } from 'react';
 
+import { reportStorageProblem } from './storage-health';
+
 /**
  * Optional translation between the in-memory value and what is written to storage, so the saved form can be
  * much smaller than the working form. `decode` returns null for data it doesn't recognise.
@@ -62,7 +64,10 @@ export function usePersistentState<T>(key: string, initial: T, codec?: Codec<T>)
   useEffect(() => {
     if (!writable.current || value === persisted.current) return;
     persisted.current = value;
-    AsyncStorage.setItem(key, JSON.stringify(codec ? codec.encode(value) : value)).catch(() => {});
+    AsyncStorage.setItem(key, JSON.stringify(codec ? codec.encode(value) : value)).catch((error) => {
+      // Most likely the phone's storage is full. Tell the user, so they can export a backup, instead of losing data quietly.
+      reportStorageProblem(key, error);
+    });
   }, [key, value, codec]);
 
   return [value, setValue, loaded] as const;

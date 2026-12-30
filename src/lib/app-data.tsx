@@ -12,8 +12,9 @@ import { AppState } from 'react-native';
 
 import { getAvailability, readToday, requestAccess, type HealthSnapshot } from './health';
 import { showHealthDisclosure } from './health-disclosure';
+import { history, type ArchiveRow } from './history';
 import { usePersistentState } from './persist';
-import { SESSIONS_CODEC } from './session-codec';
+import { reportStorageProblem } from './storage-health';
 import { uid, type LoggedWorkout } from './types';
 
 /** heightCm and weightKg are 0 until the user enters them. */
@@ -39,7 +40,10 @@ export type Session = {
   durationSec: number;
   sets: number;
   volume: number;
-  /** What was done for each workout. Missing on sessions saved by older versions. */
+  /**
+   * What was done for each workout. Missing on sessions saved by older versions, on archived ones, and on the
+   * copies the app keeps in memory (see `sessions` below): set-by-set details are read from the history store.
+   */
   workouts?: LoggedWorkout[];
 };
 
@@ -49,6 +53,8 @@ export type BodyWeightEntry = { id: string; at: number; kg: number };
 export type ImportableAppData = {
   profile?: Partial<Profile>;
   sessions?: Session[];
+  /** Totals of archived workouts (see the history store). */
+  archive?: ArchiveRow[];
   bodyWeights?: BodyWeightEntry[];
 };
 
@@ -82,15 +88,22 @@ type AppDataValue = {
   loaded: boolean;
   profile: Profile;
   updateProfile: (patch: Partial<Profile>) => void;
+  /**
+   * Every finished workout, newest first, without its set-by-set details (that part stays in the history store and
+   * is read per exercise). A new array whenever the history changes, so it works as "the history changed".
+   */
   sessions: Session[];
-  addSession: (session: Session) => void;
-  clearSessions: () => void;
+  /** Saves a finished workout. Resolves once it is stored (a failed save is reported, not thrown). */
+  addSession: (session: Session) => Promise<void>;
+  clearSessions: () => Promise<void>;
+  /** Re-reads the workout list after the history store changed it behind the scenes (archiving). */
+  refreshSessions: () => Promise<void>;
   bodyWeights: BodyWeightEntry[];
   /** Adds a body-weight entry (kg) and makes it the weight used for BMI. */
   logBodyWeight: (kg: number) => void;
   removeBodyWeight: (id: string) => void;
   /** Merges backup data into what's here (existing items are kept; matching ids are skipped). */
-  importAppData: (data: ImportableAppData) => { sessions: number; bodyWeights: number };
+  importAppData: (data: ImportableAppData) => Promise<{ sessions: number; bodyWeights: number }>;
   healthStatus: HealthStatus;
   healthToday: HealthSnapshot | null;
   /** When Health Connect was last read successfully (ms since epoch), or null if it hasn't been. */
@@ -116,11 +129,25 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
     [stepGoal, heightCm, weightKg, unit, weeklyGoal, reminderOn, reminderMinutes],
   );
 
-  const [sessions, setSessions, sessionsLoaded] = usePersistentState<Session[]>(
-    'gym_hop.sessions.v1',
-    [],
-    SESSIONS_CODEC,
-  );
+  // The light list of workouts lives here; the history store (SQLite on a phone) holds everything and answers
+  // questions about one exercise at a time, so memory stays small however long the history gets.
+  const [sessions, setSessions] = useState<Session[]>([]);
+  const [sessionsLoaded, setSessionsLoaded] = useState(false);
+  useEffect(() => {
+    let cancelled = false;
+    history
+      .loadHeaders()
+      .then((headers) => {
+        if (!cancelled) setSessions(headers);
+      })
+      .catch((error) => reportStorageProblem('history', error))
+      .finally(() => {
+        if (!cancelled) setSessionsLoaded(true);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, []);
   const [bodyWeights, setBodyWeights, bodyWeightsLoaded] = usePersistentState<BodyWeightEntry[]>(
     'gym_hop.bodyweight.v1',
     [],
@@ -136,9 +163,32 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   );
 
   // Newest first. Nothing is dropped: the full history is what makes progress charts and exports complete.
-  const addSession = useCallback((session: Session) => setSessions((prev) => [session, ...prev]), [setSessions]);
+  // The list is updated after the save, so a screen that reacts to it finds the new workout in the store.
+  const addSession = useCallback(async (session: Session) => {
+    const { workouts: _details, ...header } = session;
+    void _details;
+    try {
+      await history.addSession(session);
+    } catch (error) {
+      reportStorageProblem('workout', error);
+    }
+    // Even if the save failed, the workout stays visible for this session.
+    setSessions((prev) => [header, ...prev]);
+  }, []);
 
-  const clearSessions = useCallback(() => setSessions([]), [setSessions]);
+  const clearSessions = useCallback(async () => {
+    try {
+      await history.clear();
+    } catch (error) {
+      reportStorageProblem('history', error);
+      return;
+    }
+    setSessions([]);
+  }, []);
+
+  const refreshSessions = useCallback(async () => {
+    setSessions(await history.loadHeaders());
+  }, []);
 
   const logBodyWeight = useCallback(
     (kg: number) => {
@@ -154,23 +204,25 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
   );
 
   const importAppData = useCallback(
-    (data: ImportableAppData) => {
+    async (data: ImportableAppData) => {
       // Work out what's new from the data as it is now, so the counts can be returned straight away.
-      const haveSessions = new Set(sessions.map((s) => s.id));
-      const newSessions = (data.sessions ?? []).filter((s) => !haveSessions.has(s.id));
       const haveWeights = new Set(bodyWeights.map((e) => e.id));
       const newWeights = (data.bodyWeights ?? []).filter((e) => !haveWeights.has(e.id));
 
       if (data.profile) setProfile((p) => ({ ...p, ...data.profile }));
-      if (newSessions.length) {
-        setSessions((prev) => [...prev, ...newSessions].sort((a, b) => b.finishedAt - a.finishedAt));
-      }
       if (newWeights.length) {
         setBodyWeights((prev) => [...prev, ...newWeights].sort((a, b) => a.at - b.at));
       }
-      return { sessions: newSessions.length, bodyWeights: newWeights.length };
+
+      // Workouts go into the store in one all-or-nothing step; ones it already has (same id) are skipped.
+      let addedSessions = 0;
+      if ((data.sessions?.length ?? 0) > 0 || (data.archive?.length ?? 0) > 0) {
+        addedSessions = await history.importAll(data.sessions ?? [], data.archive ?? []);
+        setSessions(await history.loadHeaders());
+      }
+      return { sessions: addedSessions, bodyWeights: newWeights.length };
     },
-    [sessions, bodyWeights, setProfile, setSessions, setBodyWeights],
+    [bodyWeights, setProfile, setBodyWeights],
   );
 
   // `manual` is true when the user asked for the read. A routine background read that finds nothing new
@@ -248,6 +300,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       sessions,
       addSession,
       clearSessions,
+      refreshSessions,
       bodyWeights,
       logBodyWeight,
       removeBodyWeight,
@@ -265,6 +318,7 @@ export function AppDataProvider({ children }: { children: ReactNode }) {
       sessions,
       addSession,
       clearSessions,
+      refreshSessions,
       bodyWeights,
       logBodyWeight,
       removeBodyWeight,

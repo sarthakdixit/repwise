@@ -16,6 +16,7 @@ import { useReminderSync } from '@/lib/reminders';
 import { RevealContext } from '@/lib/reveal';
 import { ScheduleProvider } from '@/lib/schedule-store';
 import { useStartupPermissions } from '@/lib/startup-permissions';
+import { useStorageWarning } from '@/lib/use-storage-warning';
 import { colors, space } from '@/lib/theme';
 
 // Keep the native splash up until the animated splash has drawn its first frame.
@@ -60,6 +61,7 @@ function AppShell() {
   useStartupPermissions(splashDone);
   useReminderSync();
   useWarmPhotoCache();
+  useStorageWarning();
 
   return (
     <RevealContext.Provider value={revealed}>

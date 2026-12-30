@@ -61,7 +61,8 @@
         }
       ],
       "expo-font",
-      "expo-asset"
+      "expo-asset",
+      "expo-sqlite"
     ],
     "scheme": "repwise",
     "backgroundColor": "#0E0F12",

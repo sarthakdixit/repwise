@@ -14,6 +14,7 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { useAppData, type Session } from '@/lib/app-data';
 import { confirmAction } from '@/lib/confirm';
 import { getExercise } from '@/lib/exercises';
+import { history } from '@/lib/history';
 import {
   cancelNotification,
   clearWorkoutStatus,
@@ -23,7 +24,7 @@ import {
 } from '@/lib/notifications';
 import { playRestEndAlert, prepareRestAlert } from '@/lib/rest-alert';
 import { useRoutines } from '@/lib/routines-store';
-import { findRecords, lastPerformance, volumeOf, workSets, type RecordHit } from '@/lib/stats';
+import { findRecords, volumeOf, workSets, type ExerciseEntry, type RecordHit } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
 import {
   describeLoggedSet,
@@ -58,6 +59,25 @@ export default function PlayScreen() {
   const { loaded, getRoutine } = useRoutines();
   const routine = getRoutine(id);
 
+  // What was done last time for each workout in the routine, read once before the workout starts.
+  const keys = routine ? routine.workouts.map(workoutKey).join('\n') : '';
+  const [lastByKey, setLastByKey] = useState<Record<string, ExerciseEntry> | null>(null);
+  useEffect(() => {
+    if (!keys) return;
+    let cancelled = false;
+    history
+      .lastPerformances(keys.split('\n'))
+      .then((result) => {
+        if (!cancelled) setLastByKey(result);
+      })
+      .catch(() => {
+        if (!cancelled) setLastByKey({});
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [keys]);
+
   if (!loaded) return <View style={styles.screen} />;
   if (!routine || totalSets(routine) === 0) {
     return (
@@ -67,7 +87,8 @@ export default function PlayScreen() {
       </View>
     );
   }
-  return <Player routine={routine} />;
+  if (!lastByKey) return <View style={styles.screen} />;
+  return <Player routine={routine} lastByKey={lastByKey} />;
 }
 
 /**
@@ -97,10 +118,10 @@ function buildSteps(workouts: Workout[]): { steps: Step[]; groupOf: number[] } {
 }
 
 /** Fill unset (0) weights from the last time each workout was done, so there's less to type. */
-function prefillFromHistory(workouts: Workout[], sessions: Session[]): Workout[] {
+function prefillFromHistory(workouts: Workout[], lastByKey: Record<string, ExerciseEntry>): Workout[] {
   return workouts.map((w) => {
     if (w.timed) return w; // Timed sets have no weight to carry over.
-    const last = lastPerformance(sessions, workoutKey(w));
+    const last = lastByKey[workoutKey(w)];
     const lastWork = last ? workSets(last.sets) : [];
     if (lastWork.length === 0) return w;
     let workIndex = 0;
@@ -116,7 +137,7 @@ function prefillFromHistory(workouts: Workout[], sessions: Session[]): Workout[]
   });
 }
 
-function Player({ routine }: { routine: Routine }) {
+function Player({ routine, lastByKey }: { routine: Routine; lastByKey: Record<string, ExerciseEntry> }) {
   // Keep the screen on during a workout. Native only: the web wake lock throws if released early.
   useEffect(() => {
     if (Platform.OS === 'web') return;
@@ -127,12 +148,12 @@ function Player({ routine }: { routine: Routine }) {
   }, []);
   useEffect(() => prepareRestAlert(), []);
   const insets = useSafeAreaInsets();
-  const { addSession, sessions } = useAppData();
+  const { addSession } = useAppData();
   const { saveRoutine } = useRoutines();
   const { unit, toDisplay, fromDisplay, format } = useUnit();
 
   // Local copy: reps/weight tweaks during a session don't modify the saved routine (until you choose to save them).
-  const [workouts, setWorkouts] = useState<Workout[]>(() => prefillFromHistory(routine.workouts, sessions));
+  const [workouts, setWorkouts] = useState<Workout[]>(() => prefillFromHistory(routine.workouts, lastByKey));
   // Set counts never change during a session, so derive the step order from the saved routine.
   const { steps, groupOf } = useMemo(() => buildSteps(routine.workouts), [routine.workouts]);
 
@@ -157,7 +178,7 @@ function Player({ routine }: { routine: Routine }) {
   const inSuperset = routine.workouts.filter((_, i) => groupOf[i] === groupOf[step.w]).length > 1;
   // Keyed on the workout's key, not the workout itself, which is a new object on every typed digit.
   const currentKey = workoutKey(workout);
-  const last = useMemo(() => lastPerformance(sessions, currentKey), [sessions, currentKey]);
+  const last = lastByKey[currentKey];
 
   // A timed set is logged by its seconds alone (no reps or weight, so it adds nothing to volume or records).
   const logged = (ws: Workout[] = workouts): LoggedWorkout[] =>
@@ -304,8 +325,7 @@ function Player({ routine }: { routine: Routine }) {
       const now = Date.now();
       const loggedWorkouts = logged(finalWorkouts);
       setFinishedAt(now);
-      setRecords(findRecords(loggedWorkouts, sessions));
-      addSession({
+      const session: Session = {
         id: uid(),
         routineId: routine.id,
         routineName: routine.name,
@@ -314,9 +334,19 @@ function Player({ routine }: { routine: Routine }) {
         sets: total,
         volume: loggedWorkouts.reduce((sum, w) => sum + volumeOf(w.sets), 0),
         workouts: loggedWorkouts,
-      });
+      };
       setPhase('done');
       buzz();
+      // Records are measured against everything done before this workout, so that is read before it is saved.
+      void (async () => {
+        try {
+          const prior = await history.priorBests(loggedWorkouts.map((w) => w.key));
+          setRecords(findRecords(loggedWorkouts, prior));
+        } catch {
+          // Without the earlier bests there is nothing to compare with; the workout is still saved.
+        }
+        await addSession(session);
+      })();
       return;
     }
     const restMs = restSecondsAfter(stepIndex) * 1000;

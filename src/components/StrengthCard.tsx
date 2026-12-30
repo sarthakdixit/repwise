@@ -1,53 +1,68 @@
 import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
-import { useMemo, useState } from 'react';
+import { memo, useCallback, useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { MiniChart } from '@/components/MiniChart';
-import { useAppData } from '@/lib/app-data';
 import { formatDay } from '@/lib/dates';
-import { exerciseHistory, exerciseSummaries, workSets, type ExerciseEntry } from '@/lib/stats';
+import { workSets, type ExerciseEntry } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
 import { describeLoggedSet, formatClock } from '@/lib/types';
+import { useExerciseChips, useExerciseHistory, useExerciseTotals, metricOf, type Metric } from '@/lib/use-history';
 import { useUnit } from '@/lib/units';
 
 const CHIPS = 8;
 /** Eight bars is as many as fit with every date and value readable. */
 const SESSIONS_SHOWN = 8;
 
-/** What an exercise is measured by: weight lifted, time held, or (for bodyweight work) the most reps in a set. */
-type Metric = 'weight' | 'time' | 'reps';
-
 const topReps = (e: ExerciseEntry) => workSets(e.sets).reduce((best, s) => Math.max(best, s.reps), 0);
+const valueFor = (metric: Metric, e: ExerciseEntry) => (metric === 'weight' ? e.top : metric === 'time' ? e.topTime : topReps(e));
+
+const formatTime = (v: number) => formatClock(v);
+const formatPlain = (v: number) => String(v);
 
 /** Pick an exercise, then tap a bar to see that session. The tallest bar is your best. */
 export function StrengthCard() {
-  const { sessions } = useAppData();
   const { unit, toDisplay } = useUnit();
   const [pickedKey, setPickedKey] = useState<string | null>(null);
   const [pickedPoint, setPickedPoint] = useState<{ key: string; index: number } | null>(null);
 
   // The exercises done most often, as chips.
-  const chips = useMemo(
-    () => exerciseSummaries(sessions).sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, CHIPS),
-    [sessions],
+  const chips = useExerciseChips(CHIPS);
+  const key = chips?.find((c) => c.key === pickedKey)?.key ?? chips?.[0]?.key;
+
+  // The last few times of the picked exercise, and its all-time numbers (archived workouts included).
+  const entries = useExerciseHistory(key, SESSIONS_SHOWN);
+  const totals = useExerciseTotals(key);
+
+  const metric: Metric | undefined = totals ? metricOf(totals) : undefined;
+  const best = totals && metric ? (metric === 'weight' ? totals.bestWeight : metric === 'time' ? totals.bestSeconds : totals.bestReps) : 0;
+
+  const selectedIndex = entries
+    ? pickedPoint !== null && pickedPoint.key === key && pickedPoint.index < entries.length
+      ? pickedPoint.index
+      : entries.length - 1
+    : 0;
+
+  const data = useMemo(
+    () =>
+      entries && metric
+        ? entries.map((e, i) => ({
+            label: new Date(e.at).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),
+            value: metric === 'weight' ? toDisplay(valueFor(metric, e)) : valueFor(metric, e),
+            highlight: i === selectedIndex,
+          }))
+        : [],
+    // `toDisplay` is a new function every render but only changes meaning with the unit.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [entries, metric, selectedIndex, unit],
   );
-  const key = chips.find((c) => c.key === pickedKey)?.key ?? chips[0]?.key;
-  const history = useMemo(() => (key ? exerciseHistory(sessions, key) : []), [sessions, key]);
+  const onSelect = useCallback((index: number) => key && setPickedPoint({ key, index }), [key]);
 
-  if (!key || history.length === 0) return null;
+  if (!chips || chips.length === 0 || !key || !entries || entries.length === 0 || !metric) return null;
 
-  const bestWeight = history.reduce((m, e) => Math.max(m, e.top), 0);
-  const bestTime = history.reduce((m, e) => Math.max(m, e.topTime), 0);
-  const metric: Metric = bestWeight > 0 ? 'weight' : bestTime > 0 ? 'time' : 'reps';
-  const valueOf = (e: ExerciseEntry) => (metric === 'weight' ? e.top : metric === 'time' ? e.topTime : topReps(e));
-  const best = history.reduce((m, e) => Math.max(m, valueOf(e)), 0);
-
-  const shown = history.slice(-SESSIONS_SHOWN);
-  const selectedIndex = pickedPoint?.key === key && pickedPoint.index < shown.length ? pickedPoint.index : shown.length - 1;
-  const selected = shown[selectedIndex];
-  const isBest = best > 0 && valueOf(selected) === best;
-
+  const selected = entries[selectedIndex];
+  const isBest = best > 0 && valueFor(metric, selected) === best;
   const setsText = workSets(selected.sets)
     .map((s) => (metric === 'reps' ? String(s.reps) : describeLoggedSet(s, toDisplay)))
     .join('  ');
@@ -67,34 +82,13 @@ export function StrengthCard() {
         </Pressable>
       </View>
 
-      <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
-        {chips.map((c) => {
-          const on = c.key === key;
-          return (
-            <Pressable
-              key={c.key}
-              accessibilityRole="button"
-              accessibilityState={{ selected: on }}
-              onPress={() => setPickedKey(c.key)}
-              style={[styles.chip, on && styles.chipOn]}
-            >
-              <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
-                {c.name}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </ScrollView>
+      <Chips chips={chips} selectedKey={key} onPick={setPickedKey} />
 
       <MiniChart
-        data={shown.map((e, i) => ({
-          label: new Date(e.at).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),
-          value: metric === 'weight' ? toDisplay(valueOf(e)) : valueOf(e),
-          highlight: i === selectedIndex,
-        }))}
+        data={data}
         height={110}
-        formatValue={(v) => (metric === 'time' ? formatClock(v) : String(v))}
-        onSelect={(index) => setPickedPoint({ key, index })}
+        formatValue={metric === 'time' ? formatTime : formatPlain}
+        onSelect={onSelect}
       />
 
       <View style={styles.detail} accessibilityLiveRegion="polite">
@@ -115,6 +109,37 @@ export function StrengthCard() {
     </View>
   );
 }
+
+const Chips = memo(function Chips({
+  chips,
+  selectedKey,
+  onPick,
+}: {
+  chips: { key: string; name: string }[];
+  selectedKey: string;
+  onPick: (key: string) => void;
+}) {
+  return (
+    <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.chips}>
+      {chips.map((c) => {
+        const on = c.key === selectedKey;
+        return (
+          <Pressable
+            key={c.key}
+            accessibilityRole="button"
+            accessibilityState={{ selected: on }}
+            onPress={() => onPick(c.key)}
+            style={[styles.chip, on && styles.chipOn]}
+          >
+            <Text style={[styles.chipText, on && styles.chipTextOn]} numberOfLines={1}>
+              {c.name}
+            </Text>
+          </Pressable>
+        );
+      })}
+    </ScrollView>
+  );
+});
 
 const styles = StyleSheet.create({
   card: {
