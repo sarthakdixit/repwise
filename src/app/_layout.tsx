@@ -9,6 +9,7 @@ import { AnimatedSplash } from '@/components/AnimatedSplash';
 import { Button } from '@/components/Button';
 import { AppDataProvider, useAppData } from '@/lib/app-data';
 import { initCrashReporting, reportError } from '@/lib/crash-reporting';
+import { CustomRemindersProvider } from '@/lib/custom-reminders';
 import { RoutinesProvider, useRoutines } from '@/lib/routines-store';
 import { useWarmPhotoCache } from '@/lib/photo-cache';
 import { useReminderSync } from '@/lib/reminders';
@@ -79,6 +80,7 @@ function AppShell() {
         <Stack.Screen name="exercise/[key]" options={{ title: 'Workout' }} />
         <Stack.Screen name="templates" options={{ title: 'Starter routines' }} />
         <Stack.Screen name="privacy" options={{ title: 'Privacy' }} />
+        <Stack.Screen name="reminders" options={{ title: 'Reminders' }} />
         <Stack.Screen name="play/[id]" options={{ headerShown: false, gestureEnabled: false }} />
       </Stack>
       {!splashDone && (
@@ -98,7 +100,9 @@ export default function RootLayout() {
       <AppDataProvider>
         <RoutinesProvider>
           <ScheduleProvider>
-            <AppShell />
+            <CustomRemindersProvider>
+              <AppShell />
+            </CustomRemindersProvider>
           </ScheduleProvider>
         </RoutinesProvider>
       </AppDataProvider>

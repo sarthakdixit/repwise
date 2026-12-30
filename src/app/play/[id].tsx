@@ -14,7 +14,13 @@ import { ProgressBar } from '@/components/ProgressBar';
 import { useAppData, type Session } from '@/lib/app-data';
 import { confirmAction } from '@/lib/confirm';
 import { getExercise } from '@/lib/exercises';
-import { cancelNotification, clearWorkoutStatus, scheduleRestEnd, showWorkoutStatus } from '@/lib/notifications';
+import {
+  cancelNotification,
+  clearWorkoutStatus,
+  progressText,
+  scheduleRestEnd,
+  showWorkoutStatus,
+} from '@/lib/notifications';
 import { playRestEndAlert, prepareRestAlert } from '@/lib/rest-alert';
 import { useRoutines } from '@/lib/routines-store';
 import { findRecords, lastPerformance, volumeOf, workSets, type RecordHit } from '@/lib/stats';
@@ -41,6 +47,9 @@ type Step = { w: number; s: number };
 function setSummary(w: Workout, s: WorkoutSet, format: (kg: number) => string): string {
   return w.timed ? formatClock(setSeconds(s)) : `${s.reps} reps × ${format(s.weight)}`;
 }
+
+/** How often the notification's time left (and progress bar) is refreshed. */
+const STATUS_STEP_SECONDS = 5;
 
 const clockTime = (ms: number) => new Date(ms).toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
 
@@ -237,10 +246,19 @@ function Player({ routine }: { routine: Routine }) {
       : phase === 'hold'
         ? `${workout.name} · until ${clockTime(holdEndsAt)}`
         : `${workout.name} · Set ${step.s + 1} of ${workout.sets.length}`;
+  // While resting or holding, the notification shows a progress bar and the time left. The time is rounded up to
+  // 5 seconds, so it changes (and the notification is updated) every 5 seconds, not every second.
+  const timerLeft = phase === 'rest' ? remainingSec : phase === 'hold' ? holdRemaining : 0;
+  const timerTotal = (phase === 'rest' ? restTotalMs : phase === 'hold' ? holdTotalMs : 0) / 1000;
+  const shownLeft = Math.min(timerTotal, Math.ceil(timerLeft / STATUS_STEP_SECONDS) * STATUS_STEP_SECONDS);
+  const timerLine =
+    timerTotal > 0 ? `${progressText(1 - shownLeft / timerTotal)}  ${formatClock(shownLeft)} left\n` : '';
   const statusBody =
     phase === 'rest' && nextStep && nextWorkout
-      ? `Next: ${nextWorkout.name}, set ${nextStep.s + 1} · ${setSummary(nextWorkout, nextWorkout.sets[nextStep.s], format)}`
-      : `${phase === 'hold' ? `Set ${step.s + 1} of ${workout.sets.length}` : setSummary(workout, workout.sets[step.s], format)} · ${routine.name} ${completed}/${total}`;
+      ? `${timerLine}Next: ${nextWorkout.name}, set ${nextStep.s + 1} · ${setSummary(nextWorkout, nextWorkout.sets[nextStep.s], format)}`
+      : phase === 'hold'
+        ? `${timerLine}Set ${step.s + 1} of ${workout.sets.length} · ${routine.name} ${completed}/${total}`
+        : `${setSummary(workout, workout.sets[step.s], format)} · ${routine.name} ${completed}/${total}`;
   useEffect(() => {
     if (phase === 'done') {
       clearWorkoutStatus();

@@ -1,6 +1,7 @@
+import { Ionicons } from '@expo/vector-icons';
 import { router } from 'expo-router';
 import { useEffect, useState } from 'react';
-import { Animated, Platform, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { Animated, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { BackupCard } from '@/components/BackupCard';
 import { Button } from '@/components/Button';
@@ -8,7 +9,6 @@ import { FadeInView } from '@/components/FadeInView';
 import { HealthSyncCard } from '@/components/HealthSyncCard';
 import { NumberField } from '@/components/NumberField';
 import { PreferencesCard } from '@/components/PreferencesCard';
-import { RemindersCard } from '@/components/RemindersCard';
 import { prefersReducedMotion } from '@/lib/animate';
 import { useAppData } from '@/lib/app-data';
 import {
@@ -117,12 +117,18 @@ export default function UserScreen() {
         <PreferencesCard />
       </FadeInView>
 
-      {/* Notifications aren't supported in the browser. */}
-      {Platform.OS !== 'web' && (
-        <FadeInView delay={125}>
-          <RemindersCard />
-        </FadeInView>
-      )}
+      <FadeInView delay={125}>
+        <Pressable
+          accessibilityRole="button"
+          accessibilityLabel="Reminders"
+          onPress={() => router.push('/reminders')}
+          style={({ pressed }) => [styles.card, styles.linkRow, pressed && { opacity: 0.8 }]}
+        >
+          <Ionicons name="notifications-outline" size={22} color={colors.accent} />
+          <Text style={[styles.label, { flex: 1 }]}>Reminders</Text>
+          <Ionicons name="chevron-forward" size={18} color={colors.muted} />
+        </Pressable>
+      </FadeInView>
 
       {/* Shown on every Android build (even Expo Go, where it explains why it can't sync); hidden on web and iOS. */}
       {healthStatus !== 'unsupported' && healthStatus !== 'checking' && (
@@ -225,4 +231,5 @@ const styles = StyleSheet.create({
   scaleRow: { position: 'relative', width: '100%', height: 16, marginTop: 6 },
   scaleLabel: { position: 'absolute', top: 0, width: 32, marginLeft: -16, textAlign: 'center', color: colors.muted, fontSize: 11 },
   goalRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
+  linkRow: { flexDirection: 'row', alignItems: 'center', gap: space.md },
 });

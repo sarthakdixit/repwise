@@ -13,8 +13,12 @@ const WORKOUT_CHANNEL_ID = 'workout';
 const WORKOUT_NOTIFICATION_ID = 'workout-active';
 /** How far ahead workout reminders are scheduled; they are refreshed whenever the app opens. */
 const REMINDER_DAYS = 56;
-/** iOS keeps at most 64 pending notifications, so stay well under it. */
-const MAX_REMINDERS = 50;
+/**
+ * iOS keeps at most 64 pending notifications, so stay well under it: up to 24 workout reminders (about three
+ * weeks of plans) and 36 repeating time slots for the user's own reminders, leaving room for the rest alert.
+ */
+const MAX_REMINDERS = 24;
+const MAX_CUSTOM_SLOTS = 36;
 
 let configured: Promise<Notif | null> | null = null;
 
@@ -104,6 +108,15 @@ export async function scheduleRestEnd(endsAt: number, body: string, title = 'Res
 }
 
 /**
+ * A progress bar made of text, like "█████░░░░░░░". The notifications Expo provides can't draw a real progress
+ * bar, so the workout notification shows this instead.
+ */
+export function progressText(fraction: number, segments = 12): string {
+  const filled = Math.round(Math.min(1, Math.max(0, fraction)) * segments);
+  return '█'.repeat(filled) + '░'.repeat(segments - filled);
+}
+
+/**
  * Shows (or updates) the "workout in progress" notification: what you're on right now. On Android it can't be
  * swiped away while the workout runs. Tapping it brings the app back to the workout.
  */
@@ -138,6 +151,60 @@ export async function cancelNotification(id: string | null): Promise<void> {
     await N?.cancelScheduledNotificationAsync(id);
   } catch {
     // Already delivered or cancelled.
+  }
+}
+
+export type CustomReminderPlan = {
+  id: string;
+  title: string;
+  /** Times of day, in minutes after midnight, it goes off every day. */
+  slots: number[];
+};
+
+/**
+ * Makes the scheduled custom reminders (e.g. "Drink water") match the plans: one repeating daily notification per
+ * time slot. Slots that are already scheduled are left alone, so typing a name or reopening the app doesn't cancel
+ * and recreate them.
+ */
+export async function syncCustomReminders(plans: CustomReminderPlan[]): Promise<void> {
+  const N = await load();
+  if (!N) return;
+  try {
+    const pending = (await N.getAllScheduledNotificationsAsync()).filter((n) => n.content.data?.kind === 'custom');
+
+    const wanted = new Map<string, { title: string; hour: number; minute: number }>();
+    if (plans.length > 0 && (await ensureNotificationPermission(false))) {
+      for (const plan of plans) {
+        for (const slot of plan.slots) {
+          if (wanted.size >= MAX_CUSTOM_SLOTS) break;
+          wanted.set(`${plan.id}@${slot}`, { title: plan.title, hour: Math.floor(slot / 60), minute: slot % 60 });
+        }
+      }
+    }
+
+    const kept = new Set<string>();
+    const stale: string[] = [];
+    for (const n of pending) {
+      const key = n.content.data?.key;
+      if (typeof key === 'string' && !kept.has(key) && wanted.get(key)?.title === n.content.title) kept.add(key);
+      else stale.push(n.identifier);
+    }
+    await Promise.all(stale.map((id) => N.cancelScheduledNotificationAsync(id)));
+
+    for (const [key, slot] of wanted) {
+      if (kept.has(key)) continue;
+      await N.scheduleNotificationAsync({
+        content: { title: slot.title, data: { kind: 'custom', key } },
+        trigger: {
+          type: N.SchedulableTriggerInputTypes.DAILY,
+          hour: slot.hour,
+          minute: slot.minute,
+          channelId: CHANNEL_ID,
+        },
+      });
+    }
+  } catch {
+    // Reminders are a convenience; a scheduling failure shouldn't affect anything else.
   }
 }
 
