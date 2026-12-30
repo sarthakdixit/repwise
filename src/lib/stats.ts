@@ -72,6 +72,34 @@ export function lastPerformance(sessions: Session[], key: string): ExerciseEntry
   };
 }
 
+/**
+ * Average change in body weight per week (kg; negative is loss), from a straight line fitted through all the
+ * entries, so one odd reading doesn't swing it. Null until the entries cover at least three days.
+ */
+export function weeklyWeightChange(entries: { at: number; kg: number }[]): number | null {
+  if (entries.length < 2) return null;
+  const DAY = 86_400_000;
+  const t0 = entries.reduce((min, e) => Math.min(min, e.at), Infinity);
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  let maxX = 0;
+  for (const e of entries) {
+    const x = (e.at - t0) / DAY;
+    sx += x;
+    sy += e.kg;
+    sxx += x * x;
+    sxy += x * e.kg;
+    if (x > maxX) maxX = x;
+  }
+  if (maxX < 3) return null;
+  const n = entries.length;
+  const denominator = n * sxx - sx * sx;
+  if (denominator === 0) return null;
+  return ((n * sxy - sx * sy) / denominator) * 7;
+}
+
 export type RecordHit = { key: string; name: string; weight: number; previous: number };
 
 /**
