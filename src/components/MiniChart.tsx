@@ -1,3 +1,4 @@
+import { memo, type ReactNode } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { colors, radius } from '@/lib/theme';
@@ -17,11 +18,48 @@ type Props = {
   onSelect?: (index: number) => void;
 };
 
+const defaultFormat = (value: number) => String(value);
+
+/** One bar's column: a plain View, or a button when the chart is tappable (a Pressable costs more, and charts can have 30 bars). */
+function Column({
+  interactive,
+  onPress,
+  label,
+  selected,
+  children,
+}: {
+  interactive: boolean;
+  onPress: () => void;
+  label: string;
+  selected: boolean;
+  children: ReactNode;
+}) {
+  if (!interactive) return <View style={styles.col}>{children}</View>;
+  return (
+    <Pressable
+      style={styles.col}
+      onPress={onPress}
+      accessibilityRole="button"
+      accessibilityLabel={label}
+      accessibilityState={{ selected }}
+    >
+      {children}
+    </Pressable>
+  );
+}
+
 /**
  * Small dependency-free bar chart. Unless `fromZero` is set, bars are scaled between the lowest and highest value
  * so small changes are visible.
  */
-export function MiniChart({ data, height = 120, formatValue = (v) => String(v), goal, fromZero, onSelect }: Props) {
+export const MiniChart = memo(function MiniChart({
+  data,
+  height = 120,
+  formatValue = defaultFormat,
+  goal,
+  fromZero,
+  onSelect,
+}: Props) {
   if (data.length === 0) return null;
 
   const values = data.map((d) => d.value);
@@ -40,14 +78,12 @@ export function MiniChart({ data, height = 120, formatValue = (v) => String(v), 
     <View style={styles.chart} accessibilityRole="image" accessibilityLabel={`Chart of ${data.length} entries`}>
       <View style={[styles.bars, { height }]}>
         {data.map((d, i) => (
-          <Pressable
+          <Column
             key={i}
-            style={styles.col}
-            disabled={!onSelect}
+            interactive={!!onSelect}
             onPress={() => onSelect?.(i)}
-            accessibilityRole={onSelect ? 'button' : undefined}
-            accessibilityLabel={onSelect ? `${d.label}: ${formatValue(d.value)}` : undefined}
-            accessibilityState={onSelect ? { selected: !!d.highlight } : undefined}
+            label={onSelect ? `${d.label}: ${formatValue(d.value)}` : ''}
+            selected={!!d.highlight}
           >
             {showValues && (
               <Text style={styles.value} numberOfLines={1}>
@@ -65,7 +101,7 @@ export function MiniChart({ data, height = 120, formatValue = (v) => String(v), 
                 ]}
               />
             </View>
-          </Pressable>
+          </Column>
         ))}
         {hasGoal && (
           <View
@@ -85,7 +121,7 @@ export function MiniChart({ data, height = 120, formatValue = (v) => String(v), 
       </View>
     </View>
   );
-}
+});
 
 const styles = StyleSheet.create({
   chart: { gap: 6 },

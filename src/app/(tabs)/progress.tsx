@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -90,7 +91,10 @@ export default function ProgressScreen() {
   }, [workoutSessions, today]);
 
   const connected = healthStatus === 'connected';
-  const rawStepHistory = useStepHistory(DAYS, connected, healthToday?.steps);
+  // Tabs stay mounted after they are first opened, so only read the week of steps while this one is showing
+  // (the new count is picked up when it is opened again).
+  const focused = useIsFocused();
+  const rawStepHistory = useStepHistory(DAYS, connected, healthToday?.steps, !focused);
   const stepDays = useMemo(() => {
     if (!rawStepHistory) return null;
     const now = new Date(today);

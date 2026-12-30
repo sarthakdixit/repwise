@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { memo, useMemo, useState } from 'react';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 
 import { useAppData, type Session } from '@/lib/app-data';
@@ -14,7 +14,8 @@ type Cell = {
   date: Date;
   key: string;
   sets: number;
-  sessions: Session[];
+  /** 0 (rest) to 4 (the busiest day in the grid). */
+  level: number;
   future: boolean;
 };
 
@@ -27,7 +28,7 @@ export function ActivityHeatmap() {
   // Today is shown until another day is tapped.
   const selectedKey = picked ?? todayKey;
 
-  const { weeks, byDay, maxSets, total, monthLabels } = useMemo(() => {
+  const { weeks, byDay, total, monthLabels } = useMemo(() => {
     const now = new Date(today);
     const first = new Date(startOfWeek(now));
     first.setDate(first.getDate() - 7 * (WEEKS - 1));
@@ -44,19 +45,24 @@ export function ActivityHeatmap() {
     }
 
     let maxSets = 0;
-    const weeks: Cell[][] = [];
+    const days: Omit<Cell, 'level'>[][] = [];
     for (let w = 0; w < WEEKS; w++) {
-      const column: Cell[] = [];
+      const column: Omit<Cell, 'level'>[] = [];
       for (let d = 0; d < 7; d++) {
         const date = new Date(first.getFullYear(), first.getMonth(), first.getDate() + w * 7 + d);
         const key = dateKey(date);
-        const day = byDay.get(key) ?? [];
-        const sets = day.reduce((n, s) => n + s.sets, 0);
+        const sets = (byDay.get(key) ?? []).reduce((n, s) => n + s.sets, 0);
         if (sets > maxSets) maxSets = sets;
-        column.push({ date, key, sets, sessions: day, future: date.getTime() > now.getTime() });
+        column.push({ date, key, sets, future: date.getTime() > now.getTime() });
       }
-      weeks.push(column);
+      days.push(column);
     }
+    const weeks: Cell[][] = days.map((column) =>
+      column.map((c) => ({
+        ...c,
+        level: c.sets <= 0 || maxSets <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((c.sets / maxSets) * 4))),
+      })),
+    );
 
     // A month name above the first week of each month.
     const monthLabels = weeks.map((column, w) => {
@@ -64,10 +70,8 @@ export function ActivityHeatmap() {
       const previous = w > 0 ? weeks[w - 1][0].date.getMonth() : -1;
       return month !== previous ? column[0].date.toLocaleDateString(undefined, { month: 'short' }) : '';
     });
-    return { weeks, byDay, maxSets, total, monthLabels };
+    return { weeks, byDay, total, monthLabels };
   }, [sessions, today]);
-
-  const level = (sets: number) => (sets <= 0 || maxSets <= 0 ? 0 : Math.min(4, Math.max(1, Math.ceil((sets / maxSets) * 4))));
 
   const selected = byDay.get(selectedKey) ?? [];
   const selectedDate = weeks.flat().find((c) => c.key === selectedKey)?.date;
@@ -81,38 +85,7 @@ export function ActivityHeatmap() {
         </Text>
       </View>
 
-      <View style={styles.months}>
-        {monthLabels.map((label, i) => (
-          <Text key={i} style={styles.month} numberOfLines={1}>
-            {label}
-          </Text>
-        ))}
-      </View>
-
-      <View style={styles.grid}>
-        {weeks.map((column, w) => (
-          <View key={w} style={styles.column}>
-            {column.map((cell) => {
-              const isSelected = cell.key === selectedKey;
-              return (
-                <Pressable
-                  key={cell.key}
-                  disabled={cell.future}
-                  onPress={() => setPicked(cell.key)}
-                  accessibilityRole="button"
-                  accessibilityLabel={`${formatDay(cell.date.getTime())}: ${cell.sets > 0 ? setsLabel(cell.sets) : 'no workout'}`}
-                  accessibilityState={{ selected: isSelected }}
-                  style={[styles.cell, cell.future && styles.cellFuture, isSelected && styles.cellSelected]}
-                >
-                  {level(cell.sets) > 0 && (
-                    <View style={[styles.fill, { opacity: LEVEL_OPACITY[level(cell.sets)] }]} />
-                  )}
-                </Pressable>
-              );
-            })}
-          </View>
-        ))}
-      </View>
+      <HeatmapGrid weeks={weeks} monthLabels={monthLabels} selectedKey={selectedKey} onPick={setPicked} />
 
       <View style={styles.detail} accessibilityLiveRegion="polite">
         {selectedDate && (
@@ -136,6 +109,64 @@ export function ActivityHeatmap() {
     </View>
   );
 }
+
+type GridProps = {
+  weeks: Cell[][];
+  monthLabels: string[];
+  selectedKey: string;
+  onPick: (key: string) => void;
+};
+
+/**
+ * The squares. Memoized, so when something unrelated changes (the app re-renders every mounted tab when, say, a
+ * height is typed on the User tab) the 84 squares aren't rebuilt, and a tap only redraws the two squares involved.
+ */
+const HeatmapGrid = memo(function HeatmapGrid({ weeks, monthLabels, selectedKey, onPick }: GridProps) {
+  return (
+    <>
+      <View style={styles.months}>
+        {monthLabels.map((label, i) => (
+          <Text key={i} style={styles.month} numberOfLines={1}>
+            {label}
+          </Text>
+        ))}
+      </View>
+
+      <View style={styles.grid}>
+        {weeks.map((column, w) => (
+          <View key={w} style={styles.column}>
+            {column.map((cell) => (
+              <HeatCell key={cell.key} cell={cell} selected={cell.key === selectedKey} onPick={onPick} />
+            ))}
+          </View>
+        ))}
+      </View>
+    </>
+  );
+});
+
+const HeatCell = memo(function HeatCell({
+  cell,
+  selected,
+  onPick,
+}: {
+  cell: Cell;
+  selected: boolean;
+  onPick: (key: string) => void;
+}) {
+  return (
+    <Pressable
+      disabled={cell.future}
+      onPress={() => onPick(cell.key)}
+      accessibilityRole="button"
+      accessibilityLabel={`${formatDay(cell.date.getTime())}: ${cell.sets > 0 ? setsLabel(cell.sets) : 'no workout'}`}
+      accessibilityState={{ selected }}
+      style={[styles.cell, cell.future && styles.cellFuture, selected && styles.cellSelected]}
+    >
+      {cell.level > 0 && <View style={[styles.fill, { opacity: LEVEL_OPACITY[cell.level] }]} />}
+    </Pressable>
+  );
+});
 
 const GAP = 4;
 
