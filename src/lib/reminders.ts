@@ -2,7 +2,8 @@ import { useEffect } from 'react';
 import { AppState } from 'react-native';
 
 import { useAppData } from './app-data';
-import { syncReminders } from './notifications';
+import { useCustomReminders, reminderSlots } from './custom-reminders';
+import { syncCustomReminders, syncReminders } from './notifications';
 import { useSchedule } from './schedule-store';
 
 /** "8:00 AM" for a time given as minutes after midnight. */
@@ -21,6 +22,7 @@ export function useReminderSync() {
   const { profile } = useAppData();
   const { itemsForDate } = useSchedule();
   const { reminderOn, reminderMinutes } = profile;
+  const { reminders, loaded: remindersLoaded } = useCustomReminders();
 
   useEffect(() => {
     const plan = { enabled: reminderOn, minutes: reminderMinutes, itemsForDate };
@@ -30,4 +32,21 @@ export function useReminderSync() {
     });
     return () => sub.remove();
   }, [reminderOn, reminderMinutes, itemsForDate]);
+
+  useEffect(() => {
+    if (!remindersLoaded) return;
+    const plans = reminders
+      .filter((r) => r.enabled && r.title.trim())
+      .map((r) => ({ id: r.id, title: r.title.trim(), slots: reminderSlots(r) }));
+    // Typing a name changes the reminder on every key, so wait for a pause before touching the schedule.
+    const timer = setTimeout(() => syncCustomReminders(plans), 700);
+    // Coming back to the app is when a just-granted notification permission can be used.
+    const sub = AppState.addEventListener('change', (state) => {
+      if (state === 'active') syncCustomReminders(plans);
+    });
+    return () => {
+      clearTimeout(timer);
+      sub.remove();
+    };
+  }, [reminders, remindersLoaded]);
 }

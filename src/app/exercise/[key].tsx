@@ -1,45 +1,42 @@
 import { Stack, useLocalSearchParams } from 'expo-router';
-import { useMemo } from 'react';
 import { ScrollView, StyleSheet, Text, View } from 'react-native';
 
 import { ExerciseDemo } from '@/components/ExerciseDemo';
 import { FadeInView } from '@/components/FadeInView';
 import { MiniChart } from '@/components/MiniChart';
-import { useAppData } from '@/lib/app-data';
 import { formatDay } from '@/lib/dates';
 import { getExercise, useHowTo } from '@/lib/exercises';
-import { exerciseHistory, workSets } from '@/lib/stats';
+import { workSets, type ExerciseEntry } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
 import { describeLoggedSet, formatClock } from '@/lib/types';
+import { useExerciseHistory, useExerciseTotals, metricOf, type Metric } from '@/lib/use-history';
 import { useUnit } from '@/lib/units';
 
 const CHART_POINTS = 12;
 const HISTORY_ROWS = 10;
 
+const topReps = (e: ExerciseEntry) => workSets(e.sets).reduce((best, s) => Math.max(best, s.reps), 0);
+const valueFor = (metric: Metric, e: ExerciseEntry) => (metric === 'weight' ? e.top : metric === 'time' ? e.topTime : topReps(e));
+
 /** Everything about one workout: how to do it, your history, and your best. */
 export default function ExerciseScreen() {
   const { key } = useLocalSearchParams<{ key: string }>();
-  const { sessions } = useAppData();
   const { toDisplay, format } = useUnit();
 
   const exercise = getExercise(key);
   const howTo = useHowTo(exercise?.id);
-  const history = useMemo(() => exerciseHistory(sessions, key), [sessions, key]);
+  // The last few times it was done, plus the all-time numbers (which include archived workouts).
+  const recent = useExerciseHistory(key, CHART_POINTS) ?? [];
+  const totals = useExerciseTotals(key);
 
   // Custom workouts aren't in the catalog, so their name comes from the logged sessions (or the key itself).
-  const name =
-    exercise?.name ??
-    sessions.flatMap((s) => s.workouts ?? []).find((w) => w.key === key)?.name ??
-    key.replace(/^name:/, '');
+  const name = exercise?.name ?? totals?.name ?? key.replace(/^name:/, '');
 
-  const bestWeight = history.reduce((m, e) => Math.max(m, e.top), 0);
-  const bestTime = history.reduce((m, e) => Math.max(m, e.topTime), 0);
-  // A timed workout has no weights to compare, so progress is the longest set instead.
-  const timed = bestWeight === 0 && bestTime > 0;
-  const best = timed ? bestTime : bestWeight;
-  const metric = (e: (typeof history)[number]) => (timed ? e.topTime : e.top);
-  const recent = history.slice(-CHART_POINTS);
-  const newestFirst = [...history].reverse().slice(0, HISTORY_ROWS);
+  // A timed workout has no weights to compare, so progress is the longest set; bodyweight work uses the most reps.
+  const metric = totals ? metricOf(totals) : 'weight';
+  const best = totals ? (metric === 'weight' ? totals.bestWeight : metric === 'time' ? totals.bestSeconds : totals.bestReps) : 0;
+  const bestText = best <= 0 ? '—' : metric === 'weight' ? format(best) : metric === 'time' ? formatClock(best) : `${best} reps`;
+  const newestFirst = [...recent].reverse().slice(0, HISTORY_ROWS);
 
   return (
     <ScrollView contentContainerStyle={styles.content} showsVerticalScrollIndicator={false}>
@@ -60,15 +57,15 @@ export default function ExerciseScreen() {
         </FadeInView>
       )}
 
-      {history.length > 0 && (
+      {totals && recent.length > 0 && (
         <FadeInView delay={120} style={styles.card}>
           <Text style={styles.kicker} accessibilityRole="header">Your progress</Text>
           <View style={styles.statsRow}>
-            <Stat label="Best" value={best > 0 ? (timed ? formatClock(best) : format(best)) : '—'} />
-            <Stat label="Sessions" value={String(history.length)} />
+            <Stat label="Best" value={bestText} />
+            <Stat label="Sessions" value={String(totals.count)} />
             <Stat
               label="Last"
-              value={new Date(history[history.length - 1].at).toLocaleDateString(undefined, {
+              value={new Date(totals.lastAt).toLocaleDateString(undefined, {
                 month: 'short',
                 day: 'numeric',
               })}
@@ -78,10 +75,10 @@ export default function ExerciseScreen() {
             <MiniChart
               data={recent.map((e) => ({
                 label: new Date(e.at).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),
-                value: timed ? metric(e) : toDisplay(metric(e)),
-                highlight: metric(e) === best,
+                value: metric === 'weight' ? toDisplay(valueFor(metric, e)) : valueFor(metric, e),
+                highlight: valueFor(metric, e) === best,
               }))}
-              formatValue={(v) => (timed ? formatClock(v) : String(v))}
+              formatValue={(v) => (metric === 'time' ? formatClock(v) : String(v))}
             />
           )}
         </FadeInView>
@@ -90,12 +87,12 @@ export default function ExerciseScreen() {
       {newestFirst.length > 0 && (
         <FadeInView delay={180} style={styles.card}>
           <Text style={styles.kicker} accessibilityRole="header">History</Text>
-          {newestFirst.map((e) => (
-            <View key={e.sessionId} style={styles.historyRow}>
+          {newestFirst.map((e, i) => (
+            <View key={`${e.sessionId}-${i}`} style={styles.historyRow}>
               <Text style={styles.historyDate}>{formatDay(e.at)}</Text>
               <Text style={styles.historySets} numberOfLines={2}>
                 {workSets(e.sets)
-                  .map((s) => describeLoggedSet(s, toDisplay))
+                  .map((s) => (metric === 'reps' ? String(s.reps) : describeLoggedSet(s, toDisplay)))
                   .join('  ')}
               </Text>
             </View>

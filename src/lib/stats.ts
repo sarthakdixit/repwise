@@ -72,43 +72,49 @@ export function lastPerformance(sessions: Session[], key: string): ExerciseEntry
   };
 }
 
+/**
+ * Average change in body weight per week (kg; negative is loss), from a straight line fitted through all the
+ * entries, so one odd reading doesn't swing it. Null until the entries cover at least three days.
+ */
+export function weeklyWeightChange(entries: { at: number; kg: number }[]): number | null {
+  if (entries.length < 2) return null;
+  const DAY = 86_400_000;
+  const t0 = entries.reduce((min, e) => Math.min(min, e.at), Infinity);
+  let sx = 0;
+  let sy = 0;
+  let sxx = 0;
+  let sxy = 0;
+  let maxX = 0;
+  for (const e of entries) {
+    const x = (e.at - t0) / DAY;
+    sx += x;
+    sy += e.kg;
+    sxx += x * x;
+    sxy += x * e.kg;
+    if (x > maxX) maxX = x;
+  }
+  if (maxX < 3) return null;
+  const n = entries.length;
+  const denominator = n * sxx - sx * sx;
+  if (denominator === 0) return null;
+  return ((n * sxy - sx * sy) / denominator) * 7;
+}
+
 export type RecordHit = { key: string; name: string; weight: number; previous: number };
 
 /**
- * Workouts in `logged` where the top weight beats everything done before.
+ * Workouts in `logged` where the top weight beats the best ever done before (`priorBests`, by workout key).
  * A first-ever session sets a baseline, it isn't called a record.
  */
-export function findRecords(logged: LoggedWorkout[], priorSessions: Session[]): RecordHit[] {
+export function findRecords(logged: LoggedWorkout[], priorBests: Record<string, number>): RecordHit[] {
   const hits: RecordHit[] = [];
   for (const w of logged) {
     const weight = topWeight(w.sets);
     if (weight <= 0) continue;
-    const previous = exerciseHistory(priorSessions, w.key).reduce((best, e) => Math.max(best, e.top), 0);
+    const previous = priorBests[w.key] ?? 0;
     if (previous > 0 && weight > previous) hits.push({ key: w.key, name: w.name, weight, previous });
   }
   return hits;
-}
-
-export type ExerciseSummary = { key: string; name: string; exerciseId?: string; count: number; best: number; lastAt: number };
-
-/** One row per workout ever logged, most recently done first. */
-export function exerciseSummaries(sessions: Session[]): ExerciseSummary[] {
-  const map = new Map<string, ExerciseSummary>();
-  for (const s of sessions) {
-    for (const w of s.workouts ?? []) {
-      const prev = map.get(w.key);
-      const top = topWeight(w.sets);
-      map.set(w.key, {
-        key: w.key,
-        name: w.name,
-        exerciseId: w.exerciseId ?? prev?.exerciseId,
-        count: (prev?.count ?? 0) + 1,
-        best: Math.max(prev?.best ?? 0, top),
-        lastAt: Math.max(prev?.lastAt ?? 0, s.finishedAt),
-      });
-    }
-  }
-  return [...map.values()].sort((a, b) => b.lastAt - a.lastAt);
 }
 
 export type WeeklyProgress = {

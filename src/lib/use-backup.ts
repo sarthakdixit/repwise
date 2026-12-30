@@ -1,6 +1,7 @@
 import { useAppData } from './app-data';
 import { backupFileName, buildBackup, parseBackup } from './backup';
 import { exportBackupFile, pickBackupText, type ExportResult } from './backup-io';
+import { history } from './history';
 import { useRoutines } from './routines-store';
 import { useSchedule } from './schedule-store';
 
@@ -19,12 +20,15 @@ export function useBackup() {
   const { routines, importRoutines } = useRoutines();
   const schedule = useSchedule();
 
-  const exportAll = (): Promise<ExportResult> => {
+  const exportAll = async (): Promise<ExportResult> => {
+    // The set-by-set details are in the history store, not in memory, so they are read out for the file.
+    const { sessions, archive } = await history.exportAll();
     const backup = buildBackup({
       profile: app.profile,
       routines,
       schedule: schedule.entries,
-      sessions: app.sessions,
+      sessions,
+      archive,
       bodyWeights: app.bodyWeights,
     });
     return exportBackupFile(JSON.stringify(backup, null, 2), backupFileName());
@@ -34,14 +38,15 @@ export function useBackup() {
    * Merges backup text in: anything already here is kept, and items with the same id are skipped.
    * Throws an Error with a readable message if the text isn't a usable Repwise backup.
    */
-  const importFromText = (text: string): ImportSummary => {
+  const importFromText = async (text: string): Promise<ImportSummary> => {
     const parsed = parseBackup(text);
 
     const routinesAdded = importRoutines(parsed.routines);
     const plansAdded = schedule.importEntries(parsed.schedule);
-    const added = app.importAppData({
+    const added = await app.importAppData({
       profile: parsed.profile,
       sessions: parsed.sessions,
+      archive: parsed.archive,
       bodyWeights: parsed.bodyWeights,
     });
     return {

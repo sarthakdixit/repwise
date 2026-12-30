@@ -1,4 +1,5 @@
 import { Ionicons } from '@expo/vector-icons';
+import { useIsFocused } from 'expo-router';
 import { useMemo, useState } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 
@@ -12,7 +13,7 @@ import { healthDataPossible, useAppData } from '@/lib/app-data';
 import { confirmAction } from '@/lib/confirm';
 import { dateKey } from '@/lib/dates';
 import { usePersistentState } from '@/lib/persist';
-import { weeklyProgress } from '@/lib/stats';
+import { weeklyProgress, weeklyWeightChange } from '@/lib/stats';
 import { colors, radius, space } from '@/lib/theme';
 import { useStepHistory } from '@/lib/use-step-history';
 import { useUnit } from '@/lib/units';
@@ -90,7 +91,10 @@ export default function ProgressScreen() {
   }, [workoutSessions, today]);
 
   const connected = healthStatus === 'connected';
-  const rawStepHistory = useStepHistory(DAYS, connected, healthToday?.steps);
+  // Tabs stay mounted after they are first opened, so only read the week of steps while this one is showing
+  // (the new count is picked up when it is opened again).
+  const focused = useIsFocused();
+  const rawStepHistory = useStepHistory(DAYS, connected, healthToday?.steps, !focused);
   const stepDays = useMemo(() => {
     if (!rawStepHistory) return null;
     const now = new Date(today);
@@ -109,6 +113,9 @@ export default function ProgressScreen() {
   const latest = weights[weights.length - 1];
   const previous = weights[weights.length - 2];
   const change = latest && previous ? latest.kg - previous.kg : null;
+  const perWeek = useMemo(() => weeklyWeightChange(weights), [weights]);
+  // Rounded the way it's shown, so a change too small to see doesn't read as "+0".
+  const perWeekShown = perWeek === null ? null : toDisplay(perWeek);
 
   const logWeight = () => {
     if (!entryValid) return;
@@ -146,6 +153,25 @@ export default function ProgressScreen() {
           </View>
         ) : null}
 
+        {perWeekShown !== null && (
+          <View
+            style={styles.trend}
+            accessible
+            accessibilityLabel={`Average ${perWeekShown < 0 ? 'loss' : perWeekShown > 0 ? 'gain' : 'change'} of ${Math.abs(perWeekShown)} ${unit} per week`}
+          >
+            <Ionicons
+              name={perWeekShown < 0 ? 'trending-down' : perWeekShown > 0 ? 'trending-up' : 'remove'}
+              size={18}
+              color={perWeekShown < 0 ? colors.success : colors.muted}
+            />
+            <Text style={[styles.trendText, { color: perWeekShown < 0 ? colors.success : colors.text }]}>
+              {perWeekShown > 0 ? '+' : ''}
+              {perWeekShown} {unit}
+            </Text>
+            <Text style={styles.muted}>/ week</Text>
+          </View>
+        )}
+
         {weights.length > 1 && (
           <MiniChart
             data={weights.slice(-WEIGHT_POINTS).map((e, i, all) => ({
@@ -153,8 +179,7 @@ export default function ProgressScreen() {
               value: toDisplay(e.kg),
               highlight: i === all.length - 1,
             }))}
-            height={100}
-            formatValue={(v) => String(v)}
+            height={100}            formatValue={(v) => String(v)}
           />
         )}
 
@@ -233,7 +258,9 @@ export default function ProgressScreen() {
               <Text style={styles.bigNumber} maxFontSizeMultiplier={1.2}>
                 {stepsToday.toLocaleString()}
               </Text>
-              <Text style={styles.muted}>today</Text>
+              <Text style={styles.muted}>
+                today{profile.stepGoal > 0 ? ` · goal ${profile.stepGoal.toLocaleString()}` : ''}
+              </Text>
             </View>
             {stepDays && (
               <MiniChart
@@ -244,6 +271,8 @@ export default function ProgressScreen() {
                 }))}
                 height={110}
                 formatValue={compact}
+                goal={profile.stepGoal}
+                fromZero
               />
             )}
           </FadeInView>
@@ -283,6 +312,8 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'baseline', gap: space.sm },
   bigNumber: { color: colors.text, fontSize: 40, fontWeight: '800' },
   muted: { color: colors.muted, fontSize: 14 },
+  trend: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
+  trendText: { fontSize: 16, fontWeight: '800' },
   logRow: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
   unitLabel: { color: colors.muted, fontSize: 14, fontWeight: '600', width: 22 },
   dayRow: { flexDirection: 'row', gap: 4, marginTop: space.sm },

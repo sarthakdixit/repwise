@@ -1,8 +1,10 @@
 import { ScrollView, StyleSheet, Text } from 'react-native';
 
+import { ActivityHeatmap } from '@/components/ActivityHeatmap';
 import { FadeInView } from '@/components/FadeInView';
 import { HealthCard } from '@/components/HealthCard';
 import { QuickStartCard } from '@/components/QuickStartCard';
+import { StrengthCard } from '@/components/StrengthCard';
 import { healthDataPossible, useAppData } from '@/lib/app-data';
 import { colors, space } from '@/lib/theme';
 
@@ -12,7 +14,7 @@ function greeting(): string {
 }
 
 export default function HomeScreen() {
-  const { healthStatus } = useAppData();
+  const { healthStatus, sessions } = useAppData();
   const showHealth = healthDataPossible(healthStatus);
 
   return (
@@ -30,6 +32,18 @@ export default function HomeScreen() {
         <FadeInView delay={180}>
           <HealthCard />
         </FadeInView>
+      )}
+
+      {/* The charts need some history; until then Home stays short. */}
+      {sessions.length > 0 && (
+        <>
+          <FadeInView delay={270}>
+            <ActivityHeatmap />
+          </FadeInView>
+          <FadeInView delay={360}>
+            <StrengthCard />
+          </FadeInView>
+        </>
       )}
     </ScrollView>
   );

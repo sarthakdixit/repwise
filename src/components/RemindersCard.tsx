@@ -1,6 +1,7 @@
 import { useState } from 'react';
-import { Pressable, StyleSheet, Switch, Text, View } from 'react-native';
+import { StyleSheet, Switch, Text, View } from 'react-native';
 
+import { Stepper } from '@/components/Stepper';
 import { useAppData } from '@/lib/app-data';
 import { ensureNotificationPermission } from '@/lib/notifications';
 import { formatMinutes } from '@/lib/reminders';
@@ -41,29 +42,13 @@ export function RemindersCard() {
       {profile.reminderOn && (
         <View style={styles.row}>
           <Text style={[styles.muted, { flex: 1 }]}>Remind me at</Text>
-          <View style={styles.stepper}>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Earlier"
-              hitSlop={6}
-              onPress={() => shiftTime(-STEP_MINUTES)}
-              style={styles.stepBtn}
-            >
-              <Text style={styles.stepGlyph}>−</Text>
-            </Pressable>
-            <Text style={styles.time} accessibilityLiveRegion="polite">
-              {formatMinutes(profile.reminderMinutes)}
-            </Text>
-            <Pressable
-              accessibilityRole="button"
-              accessibilityLabel="Later"
-              hitSlop={6}
-              onPress={() => shiftTime(STEP_MINUTES)}
-              style={styles.stepBtn}
-            >
-              <Text style={styles.stepGlyph}>+</Text>
-            </Pressable>
-          </View>
+          <Stepper
+            value={formatMinutes(profile.reminderMinutes)}
+            minusLabel="Earlier"
+            plusLabel="Later"
+            onMinus={() => shiftTime(-STEP_MINUTES)}
+            onPlus={() => shiftTime(STEP_MINUTES)}
+          />
         </View>
       )}
 
@@ -84,16 +69,5 @@ const styles = StyleSheet.create({
   row: { flexDirection: 'row', alignItems: 'center', gap: space.md },
   label: { color: colors.text, fontSize: 15, fontWeight: '700' },
   muted: { color: colors.muted, fontSize: 14 },
-  stepper: { flexDirection: 'row', alignItems: 'center', gap: space.sm },
-  stepBtn: {
-    width: 36,
-    height: 36,
-    borderRadius: 18,
-    alignItems: 'center',
-    justifyContent: 'center',
-    backgroundColor: colors.cardAlt,
-  },
-  stepGlyph: { color: colors.text, fontSize: 18, fontWeight: '700' },
-  time: { color: colors.text, fontSize: 16, fontWeight: '800', minWidth: 78, textAlign: 'center' },
   notice: { color: colors.danger, fontSize: 13 },
 });

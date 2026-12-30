@@ -1,4 +1,5 @@
 import type { BodyWeightEntry, Profile, Session } from './app-data';
+import type { ArchiveRow } from './history/types';
 import type { ScheduleEntry } from './schedule-store';
 import type { LoggedWorkout, Routine, Workout, WorkoutSet } from './types';
 
@@ -14,6 +15,8 @@ export type BackupData = {
   routines: Routine[];
   schedule: ScheduleEntry[];
   sessions: Session[];
+  /** Totals of workouts that were archived (their set-by-set details are gone). Absent in older backups. */
+  archive?: ArchiveRow[];
   bodyWeights: BodyWeightEntry[];
 };
 
@@ -37,6 +40,7 @@ export type ParsedBackup = {
   routines: Routine[];
   schedule: ScheduleEntry[];
   sessions: Session[];
+  archive: ArchiveRow[];
   bodyWeights: BodyWeightEntry[];
   /** Entries in the file that looked damaged and were left out. */
   skipped: number;
@@ -129,6 +133,31 @@ function cleanSession(v: unknown): Session | null {
   };
 }
 
+function cleanArchive(v: unknown): ArchiveRow | null {
+  if (
+    !isObj(v) ||
+    !isStr(v.key) ||
+    typeof v.name !== 'string' ||
+    !isNum(v.count) ||
+    !isNum(v.bestWeight) ||
+    !isNum(v.bestSeconds) ||
+    !isNum(v.bestReps) ||
+    !isNum(v.lastAt)
+  ) {
+    return null;
+  }
+  return {
+    key: v.key,
+    name: v.name,
+    count: v.count,
+    bestWeight: v.bestWeight,
+    bestSeconds: v.bestSeconds,
+    bestReps: v.bestReps,
+    lastAt: v.lastAt,
+    ...(isStr(v.exerciseId) ? { exerciseId: v.exerciseId } : {}),
+  };
+}
+
 function cleanEntry(v: unknown): ScheduleEntry | null {
   if (!isObj(v) || !isStr(v.id) || !isStr(v.routineId) || !isStr(v.from)) return null;
   const hasWeekday = isNum(v.weekday) && v.weekday >= 0 && v.weekday <= 6;
@@ -185,6 +214,7 @@ export function parseBackup(text: string): ParsedBackup {
   const routines = cleanList(data.routines, cleanRoutine);
   const schedule = cleanList(data.schedule, cleanEntry);
   const sessions = cleanList(data.sessions, cleanSession);
+  const archive = cleanList(data.archive, cleanArchive);
   const bodyWeights = cleanList(data.bodyWeights, cleanBodyWeight);
 
   return {
@@ -192,7 +222,8 @@ export function parseBackup(text: string): ParsedBackup {
     routines: routines.items,
     schedule: schedule.items,
     sessions: sessions.items,
+    archive: archive.items,
     bodyWeights: bodyWeights.items,
-    skipped: routines.skipped + schedule.skipped + sessions.skipped + bodyWeights.skipped,
+    skipped: routines.skipped + schedule.skipped + sessions.skipped + archive.skipped + bodyWeights.skipped,
   };
 }
