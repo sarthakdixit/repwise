@@ -50,8 +50,10 @@ export function usePersistentState<T>(key: string, initial: T, codec?: Codec<T>)
         }
         writable.current = true;
       })
-      .catch(() => {
-        // Storage couldn't be read. Stay read-only this session rather than risk overwriting good data.
+      .catch((error) => {
+        // Storage couldn't be read. Stay read-only this session rather than risk overwriting good data, and say so,
+        // because nothing changed in this session will be saved.
+        reportStorageProblem(key, error);
       })
       .finally(() => {
         if (!cancelled) setLoaded(true);

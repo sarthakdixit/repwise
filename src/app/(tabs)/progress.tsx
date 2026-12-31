@@ -112,7 +112,8 @@ export default function ProgressScreen() {
   const entryValid = entryKg >= WEIGHT_RANGE_KG.min && entryKg <= WEIGHT_RANGE_KG.max;
   const latest = weights[weights.length - 1];
   const previous = weights[weights.length - 2];
-  const change = latest && previous ? latest.kg - previous.kg : null;
+  // The change since the last entry, rounded the way it is shown: 79.2 to 79.24 is "no change", not "+0".
+  const changeShown = latest && previous ? toDisplay(latest.kg - previous.kg) : null;
   const perWeek = useMemo(() => weeklyWeightChange(weights), [weights]);
   // Rounded the way it's shown, so a change too small to see doesn't read as "+0".
   const perWeekShown = perWeek === null ? null : toDisplay(perWeek);
@@ -144,10 +145,10 @@ export default function ProgressScreen() {
             <Text style={styles.bigNumber} maxFontSizeMultiplier={1.2}>
               {format(latest.kg)}
             </Text>
-            {change !== null && change !== 0 && (
-              <Text style={[styles.muted, { color: change < 0 ? colors.success : colors.muted }]}>
-                {change > 0 ? '+' : ''}
-                {toDisplay(change)} {unit}
+            {changeShown !== null && changeShown !== 0 && (
+              <Text style={[styles.muted, { color: changeShown < 0 ? colors.success : colors.muted }]}>
+                {changeShown > 0 ? '+' : ''}
+                {changeShown} {unit}
               </Text>
             )}
           </View>

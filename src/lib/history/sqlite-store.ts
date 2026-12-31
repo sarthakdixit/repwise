@@ -330,13 +330,11 @@ class SqliteHistoryStore implements HistoryStore {
       count: number;
       lastAt: number;
     }>(
-      `SELECT key, MAX(name) AS name, MAX(exercise_id) AS exerciseId, SUM(cnt) AS count, MAX(last_at) AS lastAt
-       FROM (
-         SELECT key, name, exercise_id, count AS cnt, last_at FROM exercise_stats
-         UNION ALL
-         SELECT key, name, exercise_id, count AS cnt, last_at FROM exercise_archive
-       )
-       GROUP BY key
+      // Only exercises that still have details (a chip with nothing to chart is no use); archived work still counts
+      // towards how often it was done.
+      `SELECT s.key AS key, s.name AS name, s.exercise_id AS exerciseId,
+              s.count + COALESCE(a.count, 0) AS count, MAX(s.last_at, COALESCE(a.last_at, 0)) AS lastAt
+       FROM exercise_stats s LEFT JOIN exercise_archive a ON a.key = s.key
        ORDER BY count DESC, lastAt DESC
        LIMIT ?`,
       [limit],

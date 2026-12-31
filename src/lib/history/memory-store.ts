@@ -1,12 +1,6 @@
 import type { Session } from '../app-data';
-import {
-  exerciseHistory as historyOf,
-  lastPerformance as lastOf,
-  topSeconds,
-  topWeight,
-  workSets,
-  type ExerciseEntry,
-} from '../stats';
+import { topSeconds, topWeight, volumeOf, workSets, type ExerciseEntry } from '../stats';
+import { reportStorageProblem } from '../storage-health';
 import type { LoggedSet } from '../types';
 import type { ArchiveRow, ExerciseChip, ExerciseTotals, HistoryStore, KeyValue } from './types';
 
@@ -18,6 +12,10 @@ export type SessionsCodec = {
 
 export const SESSIONS_KEY = 'gym_hop.sessions.v1';
 export const ARCHIVE_KEY = 'gym_hop.archive.v1';
+
+/** Where a memory store keeps its text. The defaults are where the app has always kept its history. */
+export type StoreKeys = { sessions: string; archive: string };
+const DEFAULT_KEYS: StoreKeys = { sessions: SESSIONS_KEY, archive: ARCHIVE_KEY };
 
 /** The most reps in one working set. */
 function bestRepsOf(sets: LoggedSet[]): number {
@@ -45,6 +43,7 @@ export class MemoryHistoryStore implements HistoryStore {
   constructor(
     private readonly kv: KeyValue,
     private readonly codec: SessionsCodec,
+    private readonly keys: StoreKeys = DEFAULT_KEYS,
   ) {}
 
   /** Reads what was saved. Safe to call once, before anything else. */
@@ -52,10 +51,12 @@ export class MemoryHistoryStore implements HistoryStore {
     let rawSessions: string | null = null;
     let rawArchive: string | null = null;
     try {
-      rawSessions = await this.kv.getItem(SESSIONS_KEY);
-      rawArchive = await this.kv.getItem(ARCHIVE_KEY);
-    } catch {
+      rawSessions = await this.kv.getItem(this.keys.sessions);
+      rawArchive = await this.kv.getItem(this.keys.archive);
+    } catch (error) {
+      // Nothing can be saved this session (writing now could replace good data that just couldn't be read), so say so.
       this.readOnly = true;
+      reportStorageProblem('history', error);
       return;
     }
     if (rawSessions !== null) {
@@ -65,22 +66,22 @@ export class MemoryHistoryStore implements HistoryStore {
         this.sessions = decoded;
       } catch {
         // Keep what was there so it can be recovered, then carry on with an empty history.
-        this.kv.setItem(`${SESSIONS_KEY}.corrupt`, rawSessions).catch(() => {});
+        this.kv.setItem(`${this.keys.sessions}.corrupt`, rawSessions).catch(() => {});
       }
     }
     if (rawArchive !== null) {
       try {
         for (const r of JSON.parse(rawArchive) as ArchiveRow[]) this.archive.set(r.key, r);
       } catch {
-        this.kv.setItem(`${ARCHIVE_KEY}.corrupt`, rawArchive).catch(() => {});
+        this.kv.setItem(`${this.keys.archive}.corrupt`, rawArchive).catch(() => {});
       }
     }
   }
 
   private async save(): Promise<void> {
     if (this.readOnly) return;
-    await this.kv.setItem(SESSIONS_KEY, JSON.stringify(this.codec.encode(this.sessions)));
-    await this.kv.setItem(ARCHIVE_KEY, JSON.stringify([...this.archive.values()]));
+    await this.kv.setItem(this.keys.sessions, JSON.stringify(this.codec.encode(this.sessions)));
+    await this.kv.setItem(this.keys.archive, JSON.stringify([...this.archive.values()]));
   }
 
   async loadHeaders(): Promise<Session[]> {
@@ -134,27 +135,52 @@ export class MemoryHistoryStore implements HistoryStore {
     };
   }
 
+  /** The most-done exercises that still have set-by-set details to show (archived work counts towards the ranking). */
   async exerciseSummaries(limit: number): Promise<ExerciseChip[]> {
-    const merged = new Map<string, ExerciseChip>();
-    const add = (key: string, name: string, exerciseId: string | undefined, count: number, lastAt: number) => {
-      const prev = merged.get(key);
-      const id = exerciseId ?? prev?.exerciseId;
-      merged.set(key, {
-        key,
-        name: prev && prev.name > name ? prev.name : name,
-        ...(id ? { exerciseId: id } : {}),
-        count: (prev?.count ?? 0) + count,
-        lastAt: Math.max(prev?.lastAt ?? 0, lastAt),
-      });
-    };
+    const detailed = new Map<string, ExerciseChip>();
     // Every time an exercise was done counts, even twice in one workout (the database counts it that way too).
-    for (const s of this.sessions) for (const w of s.workouts ?? []) add(w.key, w.name, w.exerciseId, 1, s.finishedAt);
-    for (const r of this.archive.values()) add(r.key, r.name, r.exerciseId, r.count, r.lastAt);
-    return [...merged.values()].sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, limit);
+    for (const s of this.sessions) {
+      for (const w of s.workouts ?? []) {
+        const prev = detailed.get(w.key);
+        const id = w.exerciseId ?? prev?.exerciseId;
+        detailed.set(w.key, {
+          key: w.key,
+          name: prev && prev.name > w.name ? prev.name : w.name,
+          ...(id ? { exerciseId: id } : {}),
+          count: (prev?.count ?? 0) + 1,
+          lastAt: Math.max(prev?.lastAt ?? 0, s.finishedAt),
+        });
+      }
+    }
+    const chips = [...detailed.values()].map((c) => {
+      const archived = this.archive.get(c.key);
+      return archived ? { ...c, count: c.count + archived.count, lastAt: Math.max(c.lastAt, archived.lastAt) } : c;
+    });
+    return chips.sort((a, b) => b.count - a.count || b.lastAt - a.lastAt).slice(0, limit);
+  }
+
+  /** Every time an exercise was done, oldest first (one entry per block, so doing it twice in a workout gives two). */
+  private entriesFor(key: string): ExerciseEntry[] {
+    const out: ExerciseEntry[] = [];
+    for (let i = this.sessions.length - 1; i >= 0; i--) {
+      const s = this.sessions[i];
+      for (const w of s.workouts ?? []) {
+        if (w.key !== key) continue;
+        out.push({
+          sessionId: s.id,
+          at: s.finishedAt,
+          sets: w.sets,
+          top: topWeight(w.sets),
+          topTime: topSeconds(w.sets),
+          volume: volumeOf(w.sets),
+        });
+      }
+    }
+    return out.sort((a, b) => a.at - b.at);
   }
 
   async exerciseHistory(key: string, limit: number): Promise<ExerciseEntry[]> {
-    return historyOf(this.sessions, key).slice(-limit);
+    return this.entriesFor(key).slice(-limit);
   }
 
   async exerciseTotals(key: string): Promise<ExerciseTotals | null> {
@@ -193,7 +219,7 @@ export class MemoryHistoryStore implements HistoryStore {
   async lastPerformances(keys: string[]): Promise<Record<string, ExerciseEntry>> {
     const out: Record<string, ExerciseEntry> = {};
     for (const key of new Set(keys)) {
-      const last = lastOf(this.sessions, key);
+      const last = this.entriesFor(key).at(-1);
       if (last) out[key] = last;
     }
     return out;

@@ -31,47 +31,6 @@ export type ExerciseEntry = {
   volume: number;
 };
 
-/** Every time a workout was done, oldest first. Only sessions saved with per-set details are included. */
-export function exerciseHistory(sessions: Session[], key: string): ExerciseEntry[] {
-  const out: ExerciseEntry[] = [];
-  for (const s of sessions) {
-    const w = s.workouts?.find((x) => x.key === key);
-    if (!w) continue;
-    out.push({
-      sessionId: s.id,
-      at: s.finishedAt,
-      sets: w.sets,
-      top: topWeight(w.sets),
-      topTime: topSeconds(w.sets),
-      volume: volumeOf(w.sets),
-    });
-  }
-  return out.sort((a, b) => a.at - b.at);
-}
-
-/** The most recent time this workout was done, or undefined. */
-export function lastPerformance(sessions: Session[], key: string): ExerciseEntry | undefined {
-  // One pass, no sorting: the history can be thousands of sessions long.
-  let latest: Session | undefined;
-  let latestWorkout: LoggedWorkout | undefined;
-  for (const s of sessions) {
-    if (latest && s.finishedAt <= latest.finishedAt) continue;
-    const w = s.workouts?.find((x) => x.key === key);
-    if (!w) continue;
-    latest = s;
-    latestWorkout = w;
-  }
-  if (!latest || !latestWorkout) return undefined;
-  return {
-    sessionId: latest.id,
-    at: latest.finishedAt,
-    sets: latestWorkout.sets,
-    top: topWeight(latestWorkout.sets),
-    topTime: topSeconds(latestWorkout.sets),
-    volume: volumeOf(latestWorkout.sets),
-  };
-}
-
 /**
  * Average change in body weight per week (kg; negative is loss), from a straight line fitted through all the
  * entries, so one odd reading doesn't swing it. Null until the entries cover at least three days.

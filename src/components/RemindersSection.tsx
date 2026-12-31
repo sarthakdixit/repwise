@@ -17,7 +17,7 @@ import {
   useCustomReminders,
   type CustomReminder,
 } from '@/lib/custom-reminders';
-import { ensureNotificationPermission } from '@/lib/notifications';
+import { ensureNotificationPermission, MAX_CUSTOM_SLOTS } from '@/lib/notifications';
 import { formatMinutes } from '@/lib/reminders';
 import { colors, radius, space } from '@/lib/theme';
 
@@ -28,6 +28,8 @@ import { colors, radius, space } from '@/lib/theme';
 export function RemindersSection() {
   const { reminders, addReminder, updateReminder, removeReminder } = useCustomReminders();
   const [notice, setNotice] = useState<string | null>(null);
+  // Phones limit how many notifications an app can have waiting, so only so many reminder times are scheduled.
+  const slotsInUse = reminders.reduce((n, r) => (r.enabled && r.title.trim() ? n + reminderSlots(r).length : n), 0);
 
   const add = async () => {
     animateNextLayout();
@@ -118,6 +120,12 @@ export function RemindersSection() {
       ))}
 
       {notice && <Text style={styles.notice}>{notice}</Text>}
+      {slotsInUse > MAX_CUSTOM_SLOTS && (
+        <Text style={styles.notice}>
+          Only {MAX_CUSTOM_SLOTS} reminder times a day fit, so the last reminders will be cut short. Make the gaps longer
+          or turn one off.
+        </Text>
+      )}
 
       <IconButton icon="add" label="Add reminder" variant="secondary" onPress={add} />
     </View>
@@ -139,6 +147,7 @@ const styles = StyleSheet.create({
   muted: { color: colors.muted, fontSize: 14 },
   titleInput: {
     flex: 1,
+    minWidth: 0,
     backgroundColor: colors.cardAlt,
     borderWidth: 1,
     borderColor: colors.border,
