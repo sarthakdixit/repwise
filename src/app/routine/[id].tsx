@@ -55,10 +55,20 @@ export default function RoutineEditorScreen() {
   return <Editor key={initial.id} initial={initial} isNew={id === 'new'} />;
 }
 
+/**
+ * "Superset with next" means nothing on the last workout (the switch is hidden there), but a flag left over from when
+ * that workout was not last would silently link it to whatever is added after it. So the last one never keeps it.
+ */
+function withoutTrailingSuperset(workouts: Workout[]): Workout[] {
+  const last = workouts[workouts.length - 1];
+  if (!last?.supersetNext) return workouts;
+  return workouts.map((w) => (w === last ? { ...w, supersetNext: false } : w));
+}
+
 function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
   const { saveRoutine, deleteRoutine } = useRoutines();
   const insets = useSafeAreaInsets();
-  const [draft, setDraft] = useState<Routine>(initial);
+  const [draft, setDraft] = useState<Routine>(() => ({ ...initial, workouts: withoutTrailingSuperset(initial.workouts) }));
   const [error, setError] = useState<string | null>(null);
 
   // Stable callbacks (they only use state setters), so memoized workout cards skip re-rendering
@@ -119,13 +129,13 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
       if (target < 0 || target >= d.workouts.length) return d;
       const workouts = [...d.workouts];
       [workouts[index], workouts[target]] = [workouts[target], workouts[index]];
-      return { ...d, workouts };
+      return { ...d, workouts: withoutTrailingSuperset(workouts) };
     });
   }, []);
 
   const removeWorkout = useCallback((workoutId: string) => {
     animateNextLayout();
-    setDraft((d) => ({ ...d, workouts: d.workouts.filter((w) => w.id !== workoutId) }));
+    setDraft((d) => ({ ...d, workouts: withoutTrailingSuperset(d.workouts.filter((w) => w.id !== workoutId)) }));
   }, []);
 
   const choosePicked = useCallback(
@@ -144,7 +154,7 @@ function Editor({ initial, isNew }: { initial: Routine; isNew: boolean }) {
     saveRoutine({
       ...draft,
       name: draft.name.trim(),
-      workouts: draft.workouts.map((w) => ({ ...w, name: w.name.trim() })),
+      workouts: withoutTrailingSuperset(draft.workouts.map((w) => ({ ...w, name: w.name.trim() }))),
     });
     router.back();
   };

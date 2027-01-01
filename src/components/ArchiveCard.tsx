@@ -70,9 +70,10 @@ export function ArchiveCard() {
     } finally {
       setBusy(false);
     }
+    // The share sheet can be closed without saving anything, and the app can't tell, so it asks.
     confirmAction(
-      'Archive old workouts?',
-      `The backup is made. ${plural(count)} older than 2 years will keep their totals, but their set-by-set details can only come back from that backup file. Archive now?`,
+      'Did you save the backup?',
+      `Totals stay, but the set-by-set details of ${plural(count)} older than 2 years are removed. They can only come back from the backup file: clear your history, then import it. Only archive if the backup is saved.`,
       'Archive',
       archive,
     );

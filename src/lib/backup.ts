@@ -1,4 +1,5 @@
 import type { BodyWeightEntry, Profile, Session } from './app-data';
+import { HEIGHT_RANGE_CM, WEIGHT_RANGE_KG } from './bmi';
 import type { ArchiveRow } from './history/types';
 import type { ScheduleEntry } from './schedule-store';
 import type { LoggedWorkout, Routine, Workout, WorkoutSet } from './types';
@@ -32,7 +33,8 @@ export function buildBackup(data: BackupData, now: Date = new Date()): BackupFil
 }
 
 export function backupFileName(now: Date = new Date()): string {
-  return `repwise-backup-${now.toISOString().slice(0, 10)}.json`;
+  const pad = (n: number) => String(n).padStart(2, '0');
+  return `repwise-backup-${now.getFullYear()}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}.json`;
 }
 
 export type ParsedBackup = {
@@ -53,20 +55,22 @@ type Obj = Record<string, unknown>;
 const isObj = (v: unknown): v is Obj => typeof v === 'object' && v !== null && !Array.isArray(v);
 const isStr = (v: unknown): v is string => typeof v === 'string' && v.length > 0;
 const isNum = (v: unknown): v is number => typeof v === 'number' && Number.isFinite(v);
+/** A finite number that is zero or more (reps, weights, counts, durations). */
+const isCount = (v: unknown): v is number => isNum(v) && v >= 0;
 
 function cleanSet(v: unknown): WorkoutSet | null {
-  if (!isObj(v) || !isStr(v.id) || !isNum(v.reps) || !isNum(v.weight)) return null;
+  if (!isObj(v) || !isStr(v.id) || !isCount(v.reps) || !isCount(v.weight)) return null;
   return {
     id: v.id,
     reps: v.reps,
     weight: v.weight,
-    ...(isNum(v.seconds) ? { seconds: v.seconds } : {}),
+    ...(isCount(v.seconds) ? { seconds: v.seconds } : {}),
     ...(v.warmup === true ? { warmup: true } : {}),
   };
 }
 
 function cleanWorkout(v: unknown): Workout | null {
-  if (!isObj(v) || !isStr(v.id) || typeof v.name !== 'string' || !isNum(v.restSeconds) || !Array.isArray(v.sets)) {
+  if (!isObj(v) || !isStr(v.id) || typeof v.name !== 'string' || !isCount(v.restSeconds) || !Array.isArray(v.sets)) {
     return null;
   }
   const sets = v.sets.map(cleanSet).filter((s): s is WorkoutSet => s !== null);
@@ -92,13 +96,13 @@ function cleanRoutine(v: unknown): Routine | null {
 function cleanLogged(v: unknown): LoggedWorkout | null {
   if (!isObj(v) || !isStr(v.key) || typeof v.name !== 'string' || !Array.isArray(v.sets)) return null;
   const sets = v.sets.flatMap((s) =>
-    isObj(s) && isNum(s.reps) && isNum(s.weight)
+    isObj(s) && isCount(s.reps) && isCount(s.weight)
       ? [
           {
             reps: s.reps,
             weight: s.weight,
             ...(s.warmup === true ? { warmup: true } : {}),
-            ...(isNum(s.seconds) ? { seconds: s.seconds } : {}),
+            ...(isCount(s.seconds) ? { seconds: s.seconds } : {}),
           },
         ]
       : [],
@@ -112,9 +116,10 @@ function cleanSession(v: unknown): Session | null {
     !isStr(v.id) ||
     typeof v.routineName !== 'string' ||
     !isNum(v.finishedAt) ||
-    !isNum(v.durationSec) ||
-    !isNum(v.sets) ||
-    !isNum(v.volume)
+    v.finishedAt <= 0 ||
+    !isCount(v.durationSec) ||
+    !isCount(v.sets) ||
+    !isCount(v.volume)
   ) {
     return null;
   }
@@ -138,10 +143,10 @@ function cleanArchive(v: unknown): ArchiveRow | null {
     !isObj(v) ||
     !isStr(v.key) ||
     typeof v.name !== 'string' ||
-    !isNum(v.count) ||
-    !isNum(v.bestWeight) ||
-    !isNum(v.bestSeconds) ||
-    !isNum(v.bestReps) ||
+    !isCount(v.count) ||
+    !isCount(v.bestWeight) ||
+    !isCount(v.bestSeconds) ||
+    !isCount(v.bestReps) ||
     !isNum(v.lastAt)
   ) {
     return null;
@@ -179,9 +184,13 @@ function cleanBodyWeight(v: unknown): BodyWeightEntry | null {
 function cleanProfile(v: unknown): Partial<Profile> | undefined {
   if (!isObj(v)) return undefined;
   const out: Partial<Profile> = {};
-  if (isNum(v.stepGoal)) out.stepGoal = v.stepGoal;
-  if (isNum(v.heightCm)) out.heightCm = v.heightCm;
-  if (isNum(v.weightKg)) out.weightKg = v.weightKg;
+  if (isNum(v.stepGoal) && v.stepGoal >= 0 && v.stepGoal <= 200000) out.stepGoal = Math.round(v.stepGoal);
+  if (isNum(v.heightCm) && (v.heightCm === 0 || (v.heightCm >= HEIGHT_RANGE_CM.min && v.heightCm <= HEIGHT_RANGE_CM.max))) {
+    out.heightCm = v.heightCm;
+  }
+  if (isNum(v.weightKg) && (v.weightKg === 0 || (v.weightKg >= WEIGHT_RANGE_KG.min && v.weightKg <= WEIGHT_RANGE_KG.max))) {
+    out.weightKg = v.weightKg;
+  }
   if (v.unit === 'kg' || v.unit === 'lb') out.unit = v.unit;
   if (isNum(v.weeklyGoal)) out.weeklyGoal = Math.min(14, Math.max(1, Math.round(v.weeklyGoal)));
   if (typeof v.reminderOn === 'boolean') out.reminderOn = v.reminderOn;
@@ -199,7 +208,7 @@ function cleanList<T>(value: unknown, clean: (v: unknown) => T | null): { items:
 export function parseBackup(text: string): ParsedBackup {
   let json: unknown;
   try {
-    json = JSON.parse(text);
+    json = JSON.parse(text.replace(/^\uFEFF/, ''));
   } catch {
     throw new Error("That file isn't valid JSON.");
   }

@@ -57,7 +57,7 @@ export default function ExerciseScreen() {
         </FadeInView>
       )}
 
-      {totals && recent.length > 0 && (
+      {totals && (
         <FadeInView delay={120} style={styles.card}>
           <Text style={styles.kicker} accessibilityRole="header">Your progress</Text>
           <View style={styles.statsRow}>
@@ -71,7 +71,7 @@ export default function ExerciseScreen() {
               })}
             />
           </View>
-          {best > 0 && (
+          {best > 0 && recent.length > 0 && (
             <MiniChart
               data={recent.map((e) => ({
                 label: new Date(e.at).toLocaleDateString(undefined, { month: 'numeric', day: 'numeric' }),

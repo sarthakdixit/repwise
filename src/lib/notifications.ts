@@ -18,7 +18,7 @@ const REMINDER_DAYS = 56;
  * weeks of plans) and 36 repeating time slots for the user's own reminders, leaving room for the rest alert.
  */
 const MAX_REMINDERS = 24;
-const MAX_CUSTOM_SLOTS = 36;
+export const MAX_CUSTOM_SLOTS = 36;
 
 let configured: Promise<Notif | null> | null = null;
 
@@ -112,17 +112,23 @@ export async function scheduleRestEnd(endsAt: number, body: string, title = 'Res
  * bar, so the workout notification shows this instead.
  */
 export function progressText(fraction: number, segments = 12): string {
-  const filled = Math.round(Math.min(1, Math.max(0, fraction)) * segments);
+  const filled = Number.isFinite(fraction) ? Math.round(Math.min(1, Math.max(0, fraction)) * segments) : 0;
   return '█'.repeat(filled) + '░'.repeat(segments - filled);
 }
+
+let statusVersion = 0;
 
 /**
  * Shows (or updates) the "workout in progress" notification: what you're on right now. On Android it can't be
  * swiped away while the workout runs. Tapping it brings the app back to the workout.
  */
 export async function showWorkoutStatus(title: string, body: string): Promise<void> {
+  // Each call takes a number; if a newer call (or a clear) happened while this one was waiting, it gives up, so a
+  // late update can't bring back a notice that was just removed, or overwrite a newer one.
+  const mine = ++statusVersion;
   const N = await load();
   if (!N || !(await ensureNotificationPermission(false))) return;
+  if (mine !== statusVersion) return;
   try {
     await N.scheduleNotificationAsync({
       identifier: WORKOUT_NOTIFICATION_ID,
@@ -136,6 +142,7 @@ export async function showWorkoutStatus(title: string, body: string): Promise<vo
 
 /** Removes the workout notification (the workout finished or was ended). */
 export async function clearWorkoutStatus(): Promise<void> {
+  statusVersion += 1;
   const N = await load();
   try {
     await N?.dismissNotificationAsync(WORKOUT_NOTIFICATION_ID);
@@ -154,6 +161,18 @@ export async function cancelNotification(id: string | null): Promise<void> {
   }
 }
 
+/**
+ * Reminder syncs read what is scheduled, then cancel and add, and each has several steps in between. Two running at
+ * once (a quick edit, or the app coming back to the front) would each act on a stale picture and could cancel each
+ * other's work or leave duplicates, so they run one after another.
+ */
+let syncChain: Promise<void> = Promise.resolve();
+function enqueueSync(task: () => Promise<void>): Promise<void> {
+  const run = syncChain.then(task, task);
+  syncChain = run.catch(() => {});
+  return run;
+}
+
 export type CustomReminderPlan = {
   id: string;
   title: string;
@@ -166,7 +185,11 @@ export type CustomReminderPlan = {
  * time slot. Slots that are already scheduled are left alone, so typing a name or reopening the app doesn't cancel
  * and recreate them.
  */
-export async function syncCustomReminders(plans: CustomReminderPlan[]): Promise<void> {
+export function syncCustomReminders(plans: CustomReminderPlan[]): Promise<void> {
+  return enqueueSync(() => syncCustomRemindersNow(plans));
+}
+
+async function syncCustomRemindersNow(plans: CustomReminderPlan[]): Promise<void> {
   const N = await load();
   if (!N) return;
   try {
@@ -220,7 +243,11 @@ type ReminderPlan = {
  * chosen time. Reminders that are already right are left alone, so a routine edit or returning to the app
  * doesn't cancel and recreate dozens of notifications. A pending "rest over" notification is never touched.
  */
-export async function syncReminders({ enabled, minutes, itemsForDate }: ReminderPlan): Promise<void> {
+export function syncReminders(plan: ReminderPlan): Promise<void> {
+  return enqueueSync(() => syncRemindersNow(plan));
+}
+
+async function syncRemindersNow({ enabled, minutes, itemsForDate }: ReminderPlan): Promise<void> {
   const N = await load();
   if (!N) return;
   try {
